@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BONES, bones, scales } from './pose.js';
-import { Battle } from './battle.js?v=50';
+import { Battle } from './battle.js?v=51';
 
 const SLOTS = ['gun', 'bomb', 'pod', 'legs'];
 const KINDS = ['robo', ...SLOTS];
@@ -137,7 +137,10 @@ function loadTex(file) {
 let descSlot = 'gun';
 function showDesc(el, item) {
   const jp = $('descJp').checked;
-  const pieces = item && ((!jp && item.desc_en) || item.desc);
+  let pieces = item && ((!jp && item.desc_en) || item.desc);
+  // bombs and pods have a second text on the customize screen: how the shot is launched and what its blast does
+  const note = pieces && ((!jp && item.desc_en && item.note_en) || item.note);
+  if (note) pieces = [...pieces, ['Z', ''], ['Z', ''], ...note];
   el.hidden = !pieces;
   el.replaceChildren();
   if (!pieces) return;
