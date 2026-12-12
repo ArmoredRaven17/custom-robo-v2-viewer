@@ -759,6 +759,9 @@ function loop() {
 // presentation, since an <option> can hold only text).
 const ILLEGAL_MARK = '\u26A0\uFE0F';
 const ILLEGAL_TIP = 'Illegal part';
+// The Deku gun, bomb, pod and legs are kept off the lists for now (Raven, 2026-12-12); a saved loadout or link
+// that names one still loads it.
+const shown = p => !/^(#.)?デク(ガン|ボム|ポッド|レッグ)$/.test(p.jp);
 const label = p => p.name + (p.tags.includes('illegal') ? ' ' + ILLEGAL_MARK : '') + (p.tags.includes('trial') ? ' (trial)' : '');
 
 function fillSelects() {
@@ -768,7 +771,7 @@ function fillSelects() {
     `<option value="${i}" title="${t.type_jp}">${t.type}</option>` : '')).join('');
   for (const s of SLOTS) {
     $('sel-' + s).innerHTML = '<option value="-1">None</option>' +
-      index[s].map(p => `<option value="${p.id}"${p.tags.includes('illegal') ? ` title="${ILLEGAL_TIP}"` : ''}>${label(p)}</option>`).join('');
+      index[s].filter(shown).map(p => `<option value="${p.id}"${p.tags.includes('illegal') ? ` title="${ILLEGAL_TIP}"` : ''}>${label(p)}</option>`).join('');
   }
 }
 
@@ -958,7 +961,7 @@ function wire() {
   $('statPrev').onclick = () => statCycle(-1);
   $('statNext').onclick = () => statCycle(1);
   $('randBtn').onclick = () => {
-    const pick = a => a[Math.floor(Math.random() * a.length)].id;
+    const pick = all => { const a = all.filter(shown); return a[Math.floor(Math.random() * a.length)].id; };
     apply({ gun: pick(index.gun), bomb: pick(index.bomb), pod: pick(index.pod), legs: pick(index.legs) });
   };
   $('clearBtn').onclick = () => apply({ gun: -1, bomb: -1, pod: -1, legs: -1 });
