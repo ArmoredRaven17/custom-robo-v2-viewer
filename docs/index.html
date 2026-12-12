@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Custom Robo V2 Viewer</title>
+<link rel="stylesheet" href="style.css?v=22">
+</head>
+<body class="booting">
+<div id="app">
+  <header class="titlebar">
+    <h1>Custom Robo V2 Viewer</h1>
+    <button id="themeBtn" class="theme-btn" title="Player colour: P1" aria-label="Player colour theme"><img id="themeIcon" src="ui/theme_p1.png" alt="1P"></button>
+    <button id="shotBtn" class="btn tiny" title="Save a PNG of the view">Screenshot</button>
+    <button id="saveBtn" class="btn tiny" title="Save this loadout as a .json file">Save</button>
+    <button id="openBtn" class="btn tiny" title="Open a saved loadout">Open</button>
+    <button id="resetBtn" class="btn tiny cta" title="Ray with the first parts">Reset</button>
+    <input type="file" id="openFile" accept=".json" hidden>
+    <button id="aboutBtn" class="icon-btn" title="About" aria-label="About">&#9432;</button>
+  </header>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <section class="panel" data-open="true">
+        <button class="panel-head">Robo <span class="chev">&#9662;</span></button>
+        <div class="panel-body">
+          <label class="slot"><span>Body</span><select id="sel-type" title="Robo type (body)"></select></label>
+          <div class="jp" id="typeJp"></div>
+          <label class="slot"><span>Robo</span><select id="sel-robo" title="The robos of this type"></select></label>
+          <div class="jp" id="roboJp"></div>
+          <label class="slot" title="The body's texture frames (its face)"><span>Face</span><select id="faceSel"></select></label>
+          <div class="ratings" id="roboRatings"></div>
+          <div class="desc" id="roboDesc"></div>
+        </div>
+      </section>
+
+      <section class="panel" data-open="false">
+        <button class="panel-head">Parts <span class="chev">&#9662;</span></button>
+        <div class="panel-body">
+          <label class="slot"><span>Gun</span><select id="sel-gun"></select></label>
+          <div class="jp" id="jp-gun"></div>
+          <label class="slot"><span>Bomb</span><select id="sel-bomb"></select></label>
+          <div class="jp" id="jp-bomb"></div>
+          <label class="slot"><span>Pod</span><select id="sel-pod"></select></label>
+          <div class="jp" id="jp-pod"></div>
+          <label class="slot"><span>Legs</span><select id="sel-legs"></select></label>
+          <div class="jp" id="jp-legs"></div>
+          <div class="row"><button id="randBtn" class="btn tiny" title="Pick a random loadout">Random</button>
+            <button id="clearBtn" class="btn tiny" title="Unequip every part">Unequip all</button></div>
+          <div class="stat-cycle">
+            <button class="cyc" id="descPrev" title="Previous part's description" aria-label="Previous part's description">&lt;</button>
+            <div class="sub" id="partDescTitle"></div>
+            <button class="cyc" id="descNext" title="Next part's description" aria-label="Next part's description">&gt;</button>
+          </div>
+          <div class="ratings" id="partRatings"></div>
+          <div class="desc" id="partDesc"></div>
+          <label class="check" title="Show the game's original Japanese text instead of the English translation"><input type="checkbox" id="descJp"> Japanese text</label>
+        </div>
+      </section>
+
+      <section class="panel" data-open="false">
+        <button class="panel-head">Stats <span class="chev">&#9662;</span></button>
+        <div class="panel-body">
+          <div class="stat-cycle">
+            <button class="cyc" id="statPrev" title="Previous: body, gun, bomb, pod, legs" aria-label="Previous stats">&lt;</button>
+            <div class="sub" id="statTitle"></div>
+            <button class="cyc" id="statNext" title="Next: body, gun, bomb, pod, legs" aria-label="Next stats">&gt;</button>
+          </div>
+          <table class="stats plain" id="roboStats"></table>
+          <table class="stats" id="partStats"></table>
+        </div>
+      </section>
+
+      <section class="panel" data-open="false">
+        <button class="panel-head">Animation <span class="chev">&#9662;</span></button>
+        <div class="panel-body">
+          <div class="sub">Robo motion</div>
+          <label class="slot"><span>Motion</span><select id="sel-motion"></select></label>
+          <div class="anim">
+            <div class="row"><button id="motionPlay" class="btn tiny" title="Play or pause the robo motion">Pause</button>
+              <label class="check"><input type="checkbox" id="motionLoop" checked> Loop</label>
+              <label class="check" title="Also list the motions the game gives to other robos"><input type="checkbox" id="motionAll"> All motions</label></div>
+            <input type="range" id="motionFrame" min="0" max="59" step="0.25" value="0" title="Robo motion frame">
+          </div>
+          <div class="sub">Actions</div>
+          <div class="row"><button id="jumpBtn" class="btn tiny cta" title="Jump (Space). Hold for height; press again in the air for the body's air dash or air jump">Jump</button>
+            <button id="homeBtn" class="btn tiny" title="Clear the shots and the target, and frame the robo where it stands">Clear</button>
+            <button id="targetCamBtn" class="btn tiny" title="Frame the robo and the target from the side">Target Cam</button></div>
+          <div class="row"><button id="fireBtn" class="btn tiny cta" title="Fire the equipped gun (F). In the air it fires its air version">Fire</button>
+            <button id="bombBtn" class="btn tiny cta" title="Throw the equipped bomb (B). In the air it uses its air version">Bomb</button>
+            <button id="podBtn" class="btn tiny cta" title="Send out the equipped pods (G)">Pod</button>
+            <button id="chargeBtn" class="btn tiny cta" title="The body's charge attack (C): it rushes the target and always knocks down">Charge</button></div>
+          <div class="hint" id="fireLabel" hidden></div>
+          <div class="sub">Part animations</div>
+          <div class="anim">
+            <div class="row"><button id="animPlay" class="btn tiny" title="Play each part's own clip from frame 0; it holds the last frame">Play</button></div>
+            <input type="range" id="animFrame" min="0" max="9" step="0.25" value="0" title="Part animation frame">
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" data-open="false">
+        <button class="panel-head">View <span class="chev">&#9662;</span></button>
+        <div class="panel-body">
+          <label class="check"><input type="checkbox" id="optSpin"> Turntable</label>
+          <label class="check"><input type="checkbox" id="optGrid" checked> Floor grid</label>
+          <label class="check"><input type="checkbox" id="optWire"> Wireframe</label>
+          <div class="row"><button id="recenterBtn" class="btn tiny" title="Centre the camera on the robo, keeping the angle">Recenter</button><button id="frontBtn" class="btn tiny">Front</button><button id="sideBtn" class="btn tiny">Side</button>
+            <button id="backBtn" class="btn tiny">Back</button></div>
+        </div>
+      </section>
+    </aside>
+
+    <section class="stage">
+      <canvas id="view"></canvas>
+      <div id="loading">Loading...</div>
+      <div id="status" class="status"></div>
+    </section>
+  </main>
+</div>
+
+<dialog id="about">
+  <h2>Custom Robo V2 Viewer</h2>
+  <p>Robos and parts from <i>Custom Robo V2</i> (Nintendo 64, Japan, 2000), read straight from the cartridge image: the
+  game's own mesh format, palette textures, colours and names.</p>
+  <p>It is the sequel's edition of the Custom Robo N64 Viewer and shares its code and layout.</p>
+  <p><b>Robo:</b> pick one of the 66 bodies and one of its face textures.</p>
+  <p><b>Parts:</b> pick the gun, bomb, pod and legs. In this game the gun and the bomb are the robo's forearms, and the
+  legs part is the shins and feet.</p>
+  <p><b>Animation:</b> pick one of the game's robo motions (idle, walks and runs, attacks, win poses) or the stored
+  rest pose, and play or scrub the parts' own clips. Motion names are translated from the Japanese in the ROM.</p>
+  <p><b>View:</b> turntable, floor grid, wireframe, the two-tone shine, the parts' named points, and camera presets.</p>
+  <p><b>Robo and Parts</b> show the customize screen's own ratings above the description; <b>Stats</b> has the numbers from the game's records.</p>
+  <p>English names are transliterations of the game's Japanese names.</p>
+  <p><b>AI Use:</b> Anthropic's <a href="https://claude.com/claude-code" target="_blank" rel="noopener">Claude Code</a> was used for decoding the ROM, extracting assets and code generation.</p>
+  <form method="dialog"><button class="btn tiny">Close</button></form>
+</dialog>
+
+<script type="importmap">
+{"imports":{
+  "three":"./vendor/three/build/three.module.js",
+  "three/addons/":"./vendor/three/examples/jsm/"
+}}
+</script>
+<script type="module" src="app.js?v=51"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "custom-robo-v2-viewer",
+      "runtimeExecutable": "python",
+      "runtimeArgs": ["-m", "http.server", "5662", "--directory", "docs"],
+      "port": 5662
+    }
+  ]
+}
