@@ -9,11 +9,14 @@
 // and the podshot GLBs; notes\n64v2.md "What the weapons launch"): the gun's bullet, the bomb's missile, the creature
 // a pod turns into, and the explosion type the record names. Their sizes, the blast's playback speed and the floor offset of a launched
 // pod are worked out from the numbers, not read from the code.
-// Stand-ins, because that part of the game is not decoded: a bullet's trail and hit flash, the size of a landing's impact,
-// the target, and one world unit taken as ten model units.
+// Stand-ins, because that part of the game is not decoded: a bullet's trail and hit flash, the target, and one world unit taken as ten model units.
 import * as THREE from 'three';
 
 const TICK = 1 / 30;
+// Using a weapon locks the robo (V2's robo update 0x801A9F30, states 1 to 3, and the battle constants at ROM 0x41F790):
+// no jump, air dash or other weapon until it is over. In the air it also stops the robo and lets it sink at SINK units
+// a tick instead of falling, so most guns, whose lock lasts through their recovery, bring it to the floor.
+const SINK = 4, BOMB_LOCK = 4, POD_LOCK = 10;
 const UP = new THREE.Vector3(0, 1, 0);
 const TARGET_DISTANCE = 600, TARGET_RADIUS = 40, TARGET_HEIGHT = 45;   // world units
 const track = (x, t) => {
@@ -113,8 +116,11 @@ export class Battle {
     this.tpos = new THREE.Vector3(0, TARGET_HEIGHT, TARGET_DISTANCE);
   }
 
-  get active() { return this.state !== 'ground' || this.shots.length || this.blasts.length || this.queue.length || !!this.firing; }
+  get active() { return this.state !== 'ground' || this.shots.length || this.blasts.length || this.queue.length || !!this.firing || !!this.lock; }
   get airborne() { return this.state !== 'ground' && this.state !== 'land'; }
+  /** A weapon can only be used from the free states: not while another one, a landing, an air jump's start-up, an air
+   *  dash or a charge attack is going on. */
+  get ready() { return !this.firing && !this.lock && (this.state === 'ground' || this.state === 'air'); }
   u() { return this.ctx.unit(); }
   scenePos(w) { return w.clone().multiplyScalar(this.u()); }
   roboPos() { return this.pos.clone(); }
@@ -126,7 +132,7 @@ export class Battle {
     this.showTarget();
   }
   /** On the floor with nothing in flight. */
-  get settled() { return this.state === 'ground' && !this.firing && !this.shots.length && !this.blasts.length && !this.queue.length; }
+  get settled() { return this.state === 'ground' && !this.firing && !this.lock && !this.shots.length && !this.blasts.length && !this.queue.length; }
   retarget() { this.tpos.set(this.pos.x, TARGET_HEIGHT, this.pos.z + TARGET_DISTANCE); }
 
   showTarget() {
@@ -143,7 +149,7 @@ export class Battle {
   reset() {
     this.vel.set(0, 0, 0); this.pos.y = 0;
     this.show();
-    this.state = 'ground'; this.firing = null; this.queue = [];
+    this.state = 'ground'; this.firing = null; this.lock = null; this.fall = 0; this.queue = [];
     for (const s of this.shots) this.drop(s);
     for (const b of this.blasts) this.clear(b);
     this.shots = []; this.blasts = [];
@@ -169,6 +175,7 @@ export class Battle {
     this.move();
     if (this.state !== 'dash') this.show();
     this.burst();
+    this.holding();
     for (const q of this.queue) q.wait--;
     for (const q of this.queue.filter(x => x.wait <= 0)) q.run();
     this.queue = this.queue.filter(x => x.wait > 0);
@@ -190,12 +197,12 @@ export class Battle {
     const g = 0.006 * F['Gravity'];                          // 200 x 0.3 x 0.01 x 0.01 per gravity point
     const edge = this.edge; this.edge = false;
     const jumper = 'Air jumps' in F;
+    if (this.firing || this.lock) { this.locked(); return; }
     if (this.state === 'ground') {
       if (!edge) return;
       this.H = F['Jump time'];
       this.count = jumper ? F['Air jumps'] : F['Air dashes'];
       this.state = 'air'; this.t = 0; this.extra = 0;
-      this.peak = 0;
     } else if (this.state === 'air') {
       this.t++;
       if (this.H > 0) {
@@ -237,17 +244,52 @@ export class Battle {
       return;
     }
     this.pos.add(this.vel);
-    this.peak = Math.max(this.peak || 0, this.pos.y);
-    if (this.airborne && this.pos.y <= 0 && this.vel.y < 0) {
-      // stand-in: the impact grows with the fall, full from the robo's own full jump
-      const impact = THREE.MathUtils.clamp(Math.sqrt(this.peak / Math.max(1, F['Jump power'])), 0, 1);
-      const lock = Math.trunc(F['Landing'] * impact + this.extra);
-      this.pos.y = 0; this.vel.set(0, 0, 0);
-      this.landKey = this.count > 0 ? 'land' : 'land_long';
-      this.E = this.E0 = lock;
-      this.state = lock > 0 ? 'land' : 'ground';
-      if (!lock) this.ctx.pose(null);
-    }
+    if (this.airborne && this.pos.y <= 0 && this.vel.y < 0) this.touchdown(F);
+  }
+
+  /** A tick of the robo while a weapon holds it. On the floor the weapon keeps its hold, and the landing delay follows
+   *  once it lets go (letGo). */
+  locked() {
+    if (!this.airborne) return;
+    const f = this.firing;
+    if (!f || f.begun) this.vel.y = -SINK;
+    this.pos.add(this.vel);
+    if (this.pos.y > 0) return;
+    this.fall = this.vel.y;
+    this.pos.y = 0; this.vel.set(0, 0, 0); this.state = 'ground';
+  }
+  /** The weapon lets go: back to falling, to standing, or to the landing delay it held back. */
+  letGo() {
+    this.firing = this.lock = null;
+    if (this.airborne) return;
+    if (this.fall) { this.vel.y = this.fall; this.fall = 0; this.touchdown(this.ctx.numbers()); }
+    else this.ctx.pose(null);
+  }
+
+  touchdown(F) {
+    // from the game (0x801AE2F0): the impact is the landing speed against that of a fall from 600 units
+    const impact = THREE.MathUtils.clamp(-this.vel.y / Math.sqrt(2 * 600 * 0.006 * F['Gravity']), 0, 1);
+    const lock = Math.trunc(F['Landing'] * impact + this.extra);
+    this.pos.y = 0; this.vel.set(0, 0, 0);
+    this.landKey = this.count > 0 ? 'land' : 'land_long';
+    this.E = this.E0 = lock;
+    this.state = lock > 0 ? 'land' : 'ground';
+    if (!lock) this.ctx.pose(null);
+  }
+
+  /** Hold the robo for a bomb or a pod, then let go. `run` is called when the hold ends (the bomb leaves then). */
+  hold(ticks, key, frames, stops, run) {
+    if (stops) this.vel.set(0, 0, 0);
+    this.H = 0;
+    this.lock = { left: ticks, ticks, key, frames, run };
+  }
+  holding() {
+    const l = this.lock;
+    if (!l) return;
+    this.ctx.pose(l.key, l.frames * (l.ticks - l.left) / l.ticks);
+    if (l.left-- > 0) return;
+    if (l.run) l.run();
+    this.letGo();
   }
 
   // ---- charge attack ---------------------------------------------------------------------------------
@@ -258,7 +300,7 @@ export class Battle {
   // sinking). The jets fire during the attack. Stand-in: the touch distance (the game adds the two robos' radii).
   charge() {
     const c = this.ctx.charge();
-    if (!c || this.state === 'charge' || this.state === 'land') return false;
+    if (!c || !this.ready) return false;
     this.aim();
     // viewer choice: a charge is a close-range move, so a target it could not reach steps in to 80% of its reach
     const e = THREE.MathUtils.degToRad(c.elevation), run = c.frames * c.speed * Math.cos(e);
@@ -332,12 +374,14 @@ export class Battle {
   // ---- gun -------------------------------------------------------------------------------------------
   fire() {
     const gun = this.ctx.part('gun');
-    if (this.state === 'charge') return false;
-    if (!gun || !gun.fire || this.firing) return false;
+    if (!gun || !gun.fire || !this.ready) return false;
     const block = this.airborne ? gun.fire.air : gun.fire.ground;
     if (!block.stages.length) return false;
     this.aim();
-    this.firing = { gun, block, round: 0, wait: 0, t: 0, air: this.airborne };
+    const F = this.ctx.numbers();
+    this.vel.set(0, 0, 0); this.H = 0;
+    this.firing = { gun, block, round: 0, wait: block.windup - 1, rest: 0, air: this.airborne,
+      recover: Math.trunc(block.recover * ((F && F.gun_recovery) || 100) / 100) };
     this.ctx.say(`${gun.name}: ${block.rounds} x ${block.per}, attack ${block.stages[0].attack}` + (this.airborne ? ' (air version)' : ''));
     return true;
   }
@@ -345,14 +389,17 @@ export class Battle {
   burst() {
     const f = this.firing;
     if (!f) return;
-    if (!this.airborne || f.air) this.ctx.pose(f.air ? 'gun_jump' : 'gun', f.t);
-    f.t++;
+    // From the game (gun state 0x801AB1A8, gun update 0x801B1444): the wind-up, the rounds (interval + 1 ticks apart), on
+    // the ground the gun's own rest, then the recovery, which plays 20 frames of the recovery motion.
+    const key = this.airborne ? 'gun_jump' : 'gun';
     if (f.round < f.block.rounds) {
-      if (f.wait-- <= 0) { this.round(f); f.round++; f.wait = f.block.interval - 1; }
-    } else if (f.t > f.block.rounds * f.block.interval + 12) {
-      this.firing = null;
-      if (!this.airborne) this.ctx.pose(null);
-    }
+      this.ctx.pose(key, 0);
+      if (f.wait-- > 0) return;
+      this.round(f); f.round++; f.begun = true; f.wait = f.block.interval;
+      if (f.round === f.block.rounds) { f.rest = f.air ? 0 : f.gun.fire.rest; f.left = f.recover; }
+    } else if (f.rest > 0) { f.rest--; this.ctx.pose(key, 0); }
+    else if (f.left > 0) { this.ctx.pose(key + '_recover', 20 * (f.recover - f.left) / f.recover); f.left--; }
+    else this.letGo();
   }
 
   round(f) {
@@ -473,12 +520,14 @@ export class Battle {
   // ---- bomb ------------------------------------------------------------------------------------------
   bomb() {
     const part = this.ctx.part('bomb');
-    if (this.state === 'charge') return false;
-    if (!part || !part.fire) return false;
-    const b = this.airborne ? part.fire.air : part.fire.ground;
+    if (!part || !part.fire || !this.ready) return false;
+    const air = this.airborne, b = air ? part.fire.air : part.fire.ground;
     if (!b.speed) return false;
     this.aim();
-    if (!this.airborne) this.poseOnce('bomb', 24);
+    this.hold(BOMB_LOCK, air ? 'bomb_jump' : 'bomb', 0, true, () => this.toss(part, b, air));
+    return true;
+  }
+  toss(part, b, air) {
     const k = 1 / this.u();
     const from = (this.ctx.point('bomb', 'NSHOT') || this.ctx.point('bomb', 'SHOT') || this.ctx.rig.position.clone().add(new THREE.Vector3(0, 60 * this.u(), 0))).multiplyScalar(k);
     // From the game (launch 0x801EBB10, flight 0x801E9D34): each bomb aims at a point offset from the target (side,
@@ -500,7 +549,7 @@ export class Battle {
       this.shots.push({ kind: 'bomb', b: { ...b, model: part.fire.blast }, from: from.clone(), pos: from.clone(), D, c0, up, dist, arch, curve, n: 0,
         total: Math.max(1, Math.trunc(dist / b.speed)), dir: D.clone(), ...drawn, age: 0, fuse: b.fuse });
     }
-    this.ctx.say(`${part.name}: attack ${b.attack}, blast ${b.radius[0]} to ${b.radius[1]}` + (this.airborne ? ' (air version)' : ''));
+    this.ctx.say(`${part.name}: attack ${b.attack}, blast ${b.radius[0]} to ${b.radius[1]}` + (air ? ' (air version)' : ''));
     return true;
   }
 
@@ -532,8 +581,7 @@ export class Battle {
   // ---- pod -------------------------------------------------------------------------------------------
   pod() {
     const part = this.ctx.part('pod');
-    if (this.state === 'charge') return false;
-    if (!part || !part.fire) return false;
+    if (!part || !part.fire || !this.ready) return false;
     this.aim();
     const nodes = this.ctx.podNodes();
     const p = part.fire, k = 1 / this.u(), air = this.airborne ? 1 : 0;
@@ -566,6 +614,7 @@ export class Battle {
       this.shots.push({ kind: 'pod', p: { ...p, model: p.blast }, pos: at.multiplyScalar(k).setY(at.y + POD_FLOOR), vel, face, mesh, shot, age: 0, wait: p.frames[air], life: p.life,
         track: 0, pause: 0, yaw0: Math.atan2(face.x, face.z), q0: mesh.quaternion.clone() });
     }
+    this.hold(POD_LOCK, air ? 'cannon_jump' : 'cannon', 10, false);
     this.ctx.say(`${part.name}: ${p.per} sent (${p.count} at most), attack ${p.attack}, blast ${p.radius[0]} to ${p.radius[1]}`);
     return true;
   }
@@ -645,15 +694,5 @@ export class Battle {
       if (reach) { b.hit = true; this.flash = 6; this.ctx.say(`Hit: attack ${b.attack}`); }
     }
     return true;
-  }
-
-  /** Play a motion once from its start (bomb throw), unless a jump or a burst is posing the robo. */
-  poseOnce(key, frames) {
-    for (let i = 0; i <= frames; i++) {
-      this.queue.push({ wait: i + 1, run: () => {
-        if (this.state !== 'ground' || this.firing) return;
-        this.ctx.pose(i === frames ? null : key, i);
-      } });
-    }
   }
 }

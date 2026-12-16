@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BONES, bones, scales } from './pose.js';
-import { Battle } from './battle.js?v=51';
+import { Battle } from './battle.js?v=52';
 
 const SLOTS = ['gun', 'bomb', 'pod', 'legs'];
 const KINDS = ['robo', ...SLOTS];
@@ -653,7 +653,8 @@ const groundSpeed = () => { const g = gait(); return g ? g.speed : 0; };
 
 // ---- actions: jump, air move, fire, bomb, pod (battle.js) ----------------------------------------------
 let actionPose = null;
-const ACTION_KEYS = ['jump', 'land', 'land_long', 'double_jump', 'air_dash', 'gun', 'gun_jump', 'bomb', 'attack'];
+const ACTION_KEYS = ['jump', 'land', 'land_long', 'double_jump', 'air_dash', 'gun', 'gun_recover', 'gun_jump', 'gun_jump_recover',
+  'bomb', 'bomb_jump', 'cannon', 'cannon_jump', 'attack'];
 const currentRobo = () => index.robo.find(x => x.id === state.robo);
 function motionFile(id) {
   const item = index.motions.find(m => m.id === id);
@@ -677,6 +678,7 @@ const battle = new Battle({
     const legs = index.legs.find(x => x.id === state.legs), out = {};
     for (const [k, v] of [...r.stats.fixed, ...r.stats.tail]) out[k] = v;
     for (const [k, three, slot] of r.stats.scaled) out[k] = legsValue(three, legsLevel(legs, slot));
+    out.gun_recovery = r.stats.gun_recovery;
     return out;
   },
   part: kind => (equipped[kind] ? equipped[kind].item : null),
