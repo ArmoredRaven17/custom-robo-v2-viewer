@@ -164,12 +164,12 @@ function showDesc(el, item) {
 /** The part's battle numbers from its weapon record (index.json stats: groups of [label, value] rows, one group
  *  per firing position). Times are frames, distances the game's units. */
 const STAT_TIPS = {
-  Attack: 'Damage of one hit (a / b / c: it changes with each stage of the flight)', Down: 'Knock-down build-up of one hit', Stun: 'Frames the target is held by a hit',
-  Speed: 'Travel speed', Homing: 'Turn rate toward the target (the highest of the flight stages)',
-  Shots: 'Rounds per trigger pull (x bullets per round)', Interval: 'Frames between rounds',
+  ATK: 'Attack: damage of one hit (a / b / c: it changes with each stage of the flight)', DWN: 'Down: knock-down build-up of one hit', Stun: 'Frames the target is held by a hit',
+  SPD: 'Speed: travel speed', HMG: 'Homing: turn rate toward the target (the highest of the flight stages)',
+  NUM: 'Number of projectiles: for a gun, rounds per trigger pull (x bullets per round); for a pod, how many can be out at once', Interval: 'Frames between rounds',
   Reach: 'Distance travelled before the shot expires', 'Hit size': 'Hit radius of the shot',
-  Fuse: 'Frames it waits before exploding', 'Blast size': 'Blast radius as it grows',
-  'Blast height': 'Height setting of the blast', 'Blast time': 'Frames the blast lasts', 'At once': 'How many can be out at once',
+  Fuse: 'Frames it waits before exploding', SIZ: 'Size: blast radius as it grows',
+  'Blast height': 'Height setting of the blast', TIM: 'Time: frames the blast lasts',
 };
 let statSlot = 'robo';
 const STAT_SLOTS = ['robo', 'gun', 'bomb', 'pod', 'legs'];
@@ -187,7 +187,11 @@ function legsStats(item) {
   return { stats: [{ title: '', rows: rows.length ? rows : [['All body numbers', 'unchanged']] }] };
 }
 /** The customize screen's own ratings (index.json bars: [label, value, max]; facts: [label, English, Japanese]). */
-function showRatings(el, item) {
+const RATING_TIPS = {
+  robo: { DEF: 'Defense', DWN: 'Endurance: how hard it is to knock down', SPD: 'Speed on the ground', SKY: 'Air ability' },
+  part: { ATK: 'Attack', SPD: 'Speed of the shot', HMG: 'Homing', RPD: 'Rapid fire', DWN: 'Down: how easily it knocks down', NUM: 'Number of projectiles' },
+};
+function showRatings(el, item, tips) {
   const bars = (item && item.bars) || [], facts = (item && item.facts) || [];
   el.hidden = !bars.length && !facts.length;
   el.replaceChildren();
@@ -196,13 +200,13 @@ function showRatings(el, item) {
     const row = add('div', 'rating'), bar = add('div', 'bar');
     for (let i = 0; i < max; i++) bar.append(add('i', i < value ? 'on' : ''));
     row.append(add('span', 'name', name), bar, add('span', 'num', value));
-    row.title = `${name}: ${value} of ${max} on the game's customize screen`;
+    row.title = `${tips[name] || name}: ${value} of ${max} on the game's customize screen`;
     el.append(row);
   }
   for (const [name, en, jp] of facts) {
     const row = add('div', 'rating fact');
     row.append(add('span', 'name', name), add('span', 'word', $('descJp').checked && jp ? jp : en));
-    if (jp) row.title = jp;
+    row.title = [tips[name], jp].filter(Boolean).join(' / ');
     el.append(row);
   }
 }
@@ -232,7 +236,7 @@ function showStats(el, item) {
  *  by the level (0-200, 100 = no change) the equipped legs give that number; those cells are tinted when the
  *  legs move them. */
 const ROBO_TIPS = {
-  Endurance: 'Knock-down build-up it takes before it falls', 'Damage taken': 'Scales the attack of every hit it takes',
+  DWN: 'Down: knock-down build-up it takes before it falls', 'Damage taken': 'Scales the attack of every hit it takes',
   'Knock-back': 'Scales how far a hit pushes it', Stagger: 'Scales how long a hit holds it', 'Down time': 'Frames it stays down',
   'Run speed': 'Top speed on the ground', Acceleration: 'Speed gained per frame', Turning: 'Turn rate on the ground',
   'Jump power': 'Lift while the jump button is held', 'Jump time': 'Frames the jump can be held',
@@ -852,12 +856,12 @@ function syncUi() {
   $('roboJp').textContent = r ? shownJp(r.jp) : '';
   $('faceSel').innerHTML = '<option value="-1">Automatic</option>' + (r ? r.tex : []).map((_, i) => `<option value="${i}">Face ${i + 1}</option>`).join('');
   $('faceSel').value = state.face;
-  showRatings($('roboRatings'), r);
+  showRatings($('roboRatings'), r, RATING_TIPS.robo);
   showDesc($('roboDesc'), r);
 
   const dp = index[descSlot].find(x => x.id === state[descSlot]);
   $('partDescTitle').textContent = dp ? label(dp) : descSlot[0].toUpperCase() + descSlot.slice(1) + ': none';
-  showRatings($('partRatings'), dp);
+  showRatings($('partRatings'), dp, RATING_TIPS.part);
   showDesc($('partDesc'), dp);
   // the Stats panel shows one table at a time: the body's, or one part's
   const legs = index.legs.find(x => x.id === state.legs);

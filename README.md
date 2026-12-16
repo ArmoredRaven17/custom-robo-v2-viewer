@@ -25,8 +25,8 @@ python -P scripts\build_viewer.py       (here: conv_n64v2 -> docs\data)
   colour slots, grouped by the game's 17 body types (the ten of the first game, Strike Vanisher, Burning Beast, the
   illegal bodies and the chick).
 - The game's description of each robo and part, in English (my translation) or the original Japanese.
-- The customize screen's own ratings (Robo and Parts panels, above the description): bars for robos (defense, endurance, speed,
-  air ability) and guns (attack, shot speed, homing, rapid fire, down) with the gun's effective range; words for
+- The customize screen's own ratings (Robo and Parts panels, above the description): bars for robos (DEF, DWN, SPD, SKY)
+  and guns (ATK, SPD, HMG, RPD, DWN) with the gun's effective range; words for
   bombs and pods; the robo's style and role; the robo types each set of legs suits.
 - Each robo's numbers from its record, recalculated for the equipped legs, and the battle numbers of guns, bombs
   and pods from the weapon records.
