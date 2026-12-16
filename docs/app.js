@@ -12,7 +12,7 @@ const KINDS = ['robo', ...SLOTS];
 const THEMES = [
   { name: 'P1', css: '#7B0808', icon: 'ui/theme_p1.png' }, { name: 'P2', css: '#002973', icon: 'ui/theme_p2.png' },
   { name: 'P3', css: '#006300', icon: 'ui/theme_p3.png' }, { name: 'P4', css: '#7B6B00', icon: 'ui/theme_p4.png' }];
-const DEFAULT = { robo: 0, face: 0, gun: 0, bomb: 0, pod: 0, legs: 0, motion: 0 };
+const DEFAULT = { robo: 0, face: -1, gun: 0, bomb: 0, pod: 0, legs: 0, motion: 0 };
 // Every model file stores its pieces at their rest-pose place on the robo, for one side of the body. The pieces
 // listed here are drawn a second time mirrored in x: the robo body's upper arm (g3) and thigh (g4), and both pieces of
 // the legs part (shin, foot). The gun (right forearm) and the bomb (left forearm) are one-sided.
@@ -415,7 +415,7 @@ const RIG = {
   bomb: [{ g0: 'forearm_l', g1: 'shoulder_l' }],
   pod: [{ g0: 'pod_r' }, { g0: 'pod_l' }],
 };
-const motion = { data: undefined, f: 0, playing: true, files: new Map(), scales: new Map() };
+const motion = { data: undefined, f: 0, held: 0, playing: true, files: new Map(), scales: new Map() };
 const motionFrames = () => (motion.data ? motion.data.frames : 0);
 
 async function setMotion(id) {
@@ -426,7 +426,7 @@ async function setMotion(id) {
   }
   if (state.motion !== id && item) return;   // another motion was picked while this one loaded
   motion.data = item ? motion.files.get(id) : null;
-  motion.f = 0;
+  motion.f = motion.held = 0;
   posed();
 }
 
@@ -512,10 +512,44 @@ async function equip(kind, id) {
 function setFace(k) {
   const e = equipped.robo;
   if (!e) return;
-  const n = e.item.tex.length;
-  state.face = Math.min(Math.max(0, k | 0), n - 1);
-  const tex = loadTex(e.item.tex[state.face]);
-  for (const m of e.mats) if (m.name === 'tex') { m.map = tex; m.needsUpdate = true; }
+  state.face = Math.min(Math.max(-1, k | 0), e.item.tex.length - 1);
+  e.item.tex.forEach(loadTex);      // all of them now, so a change of face never waits for a file
+  showFace();
+}
+
+/** The robo's expression. state.face is a fixed frame, or -1 for the game's own choice (read from its code):
+ *  - the menu screens blink: every BLINK_TICKS ticks (30 a second) a 1 in BLINK_ODDS roll closes the eyes (frame 1)
+ *    until the next roll, else they are open (frame 0);
+ *  - a battle does not blink: frame 0, but frame 3 while hit, burned by magma or defeated, and frame 2 once a win
+ *    pose has played to its end (the game holds that last frame).
+ *  The viewer blinks in the idle stances and the rest pose, and uses the battle's rule everywhere else. */
+const BLINK_TICKS = 16, BLINK_ODDS = 6;
+const HURT_KEYS = ['hit_front', 'hit_front_wall', 'hit_back', 'hit_back_wall', 'magma', 'defeat'];
+const WIN_KEYS = ['win1', 'win2', 'win3'];
+const WIN_HOLD = 2;                 // seconds a looping win pose rests on its last frame (the viewer's number)
+const blink = { t: 0, shut: false };
+/** True if the motion is any robo's motion for one of the actions (so it also works for one picked from the full list). */
+const motionIs = (id, keys) => index.robo.some(r => r.motions && keys.some(k => r.motions[k] === id));
+function autoFace() {
+  if (battle.active) return 0;
+  if (motionIs(state.motion, HURT_KEYS)) return 3;
+  if (motionIs(state.motion, WIN_KEYS)) return motion.f >= motionFrames() ? 2 : 0;
+  return (state.motion < 0 || motionIs(state.motion, ['idle'])) && blink.shut ? 1 : 0;
+}
+function showFace() {
+  const e = equipped.robo;
+  if (!e) return;
+  const want = state.face < 0 ? autoFace() : state.face;
+  const tex = loadTex(e.item.tex[Math.min(want, e.item.tex.length - 1)]);
+  for (const m of e.mats) if (m.name === 'tex' && m.map !== tex) m.map = tex;
+}
+function tickFace(dt) {
+  blink.t += dt * fps();
+  if (blink.t >= BLINK_TICKS) {
+    blink.t %= BLINK_TICKS;
+    blink.shut = Math.floor(Math.random() * BLINK_ODDS) === 0;
+  }
+  showFace();
 }
 
 // ---- part animation --------------------------------------------------------------------------------
@@ -729,7 +763,10 @@ function loop() {
     if (motion.playing && motionFrames() > 0) {
       let f = motion.f + dt * fps() * motionRate();
       if (f >= motionFrames()) {
-        if ($('motionLoop').checked) f %= motionFrames();
+        const rest = motionIs(state.motion, WIN_KEYS) ? WIN_HOLD : 0;
+        motion.held += dt;
+        if ($('motionLoop').checked && motion.held < rest) f = motionFrames();
+        else if ($('motionLoop').checked) { f %= motionFrames(); motion.held = 0; }
         else { f = motionFrames(); motion.playing = false; $('motionPlay').textContent = 'Play'; }
       }
       motion.f = f;
@@ -737,6 +774,7 @@ function loop() {
       posed();
     }
     battle.update(dt);
+    tickFace(dt);
     // the camera travels with the robo (jump, air dash), keeping the angle and distance the user set
     const moved = rig.position.clone().sub(lastRig);
     lastRig.copy(rig.position);
@@ -810,7 +848,7 @@ function syncUi() {
   const ty = r && index.types[r.type];
   $('typeJp').textContent = r ? ty.type_jp : '';
   $('roboJp').textContent = r ? shownJp(r.jp) : '';
-  $('faceSel').innerHTML = (r ? r.tex : []).map((_, i) => `<option value="${i}">Face ${i + 1}</option>`).join('');
+  $('faceSel').innerHTML = '<option value="-1">Automatic</option>' + (r ? r.tex : []).map((_, i) => `<option value="${i}">Face ${i + 1}</option>`).join('');
   $('faceSel').value = state.face;
   showRatings($('roboRatings'), r);
   showDesc($('roboDesc'), r);
@@ -844,7 +882,7 @@ function syncUi() {
 }
 
 function writeHash() {
-  history.replaceState(null, '', '#' + `r=${state.robo}&f=${state.face}&` + SLOTS.map(s => `${s}=${state[s]}`).join('&') +
+  history.replaceState(null, '', '#' + `r=${state.robo}&` + (state.face >= 0 ? `face=${state.face + 1}&` : '') + SLOTS.map(s => `${s}=${state[s]}`).join('&') +
     `&m=${state.motion}`);
 }
 
@@ -853,7 +891,8 @@ function readHash() {
   const out = { ...DEFAULT };
   const num = (k, d) => (q.has(k) && Number.isFinite(+q.get(k)) ? +q.get(k) : d);
   out.robo = num('r', DEFAULT.robo);
-  out.face = num('f', DEFAULT.face);
+  // face=1..4 is a fixed face. Links from before the automatic face always carried f=0..3; its 0 was only the default
+  out.face = num('face', num('f', 0) > 0 ? num('f', 0) + 1 : 0) - 1;
   for (const s of SLOTS) out[s] = num(s, DEFAULT[s]);
   out.motion = num('m', DEFAULT.motion);
   return out;
@@ -883,7 +922,7 @@ async function apply(next, { reframe = false } = {}) {
     const jobs = [];
     for (const k of KINDS) {
       if (want[k] !== state[k] || equipped[k] === undefined) {
-        if (k === 'robo' && want.robo !== state.robo && next.face === undefined) want.face = 0;
+        if (k === 'robo' && want.robo !== state.robo && next.face === undefined) want.face = DEFAULT.face;
         state[k] = want[k];
         jobs.push(equip(k, want[k]));
       }
@@ -1013,7 +1052,7 @@ function wire() {
   };
   $('saveBtn').onclick = () => {
     const names = Object.fromEntries(SLOTS.map(s => [s, index[s].find(p => p.id === state[s])?.name || null]));
-    const doc = { app: 'custom-robo-v2-viewer', version: 1, ...state,
+    const doc = { app: 'custom-robo-v2-viewer', version: 2, ...state,
       robo_name: index.robo.find(r => r.id === state.robo).name, part_names: names };
     const a = document.createElement('a');
     a.download = 'loadout_v2.json';
@@ -1031,6 +1070,7 @@ function wire() {
       if (doc.app !== 'custom-robo-v2-viewer') throw new Error('not a Custom Robo V2 Viewer loadout');
       const next = {};
       for (const k of ['robo', 'face', 'motion', ...SLOTS]) if (Number.isFinite(doc[k])) next[k] = doc[k];
+      if (!(doc.version >= 2) && next.face === 0) next.face = DEFAULT.face;    // version 1 saved 0 for "not chosen"
       $('status').textContent = '';
       await apply(next, { reframe: true });
     } catch (err) {

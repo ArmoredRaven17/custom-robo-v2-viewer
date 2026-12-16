@@ -29,7 +29,7 @@
           <div class="jp" id="typeJp"></div>
           <label class="slot"><span>Robo</span><select id="sel-robo" title="The robos of this type"></select></label>
           <div class="jp" id="roboJp"></div>
-          <label class="slot" title="The body's texture frames (its face)"><span>Face</span><select id="faceSel"></select></label>
+          <label class="slot" title="Automatic: the robo blinks when idle and changes face when hit, defeated or winning, as in the game"><span>Face</span><select id="faceSel"></select></label>
           <div class="ratings" id="roboRatings"></div>
           <div class="desc" id="roboDesc"></div>
         </div>
@@ -125,7 +125,8 @@
   <p>Robos and parts from <i>Custom Robo V2</i> (Nintendo 64, Japan, 2000), read straight from the cartridge image: the
   game's own mesh format, palette textures, colours and names.</p>
   <p>It is the sequel's edition of the Custom Robo N64 Viewer and shares its code and layout.</p>
-  <p><b>Robo:</b> pick one of the 66 bodies and one of its face textures.</p>
+  <p><b>Robo:</b> pick one of the 66 bodies. Its face follows the game's own rules (it blinks when
+  idle, winces when hit or defeated and smiles at the end of a win pose), or you can hold one of its four faces.</p>
   <p><b>Parts:</b> pick the gun, bomb, pod and legs. In this game the gun and the bomb are the robo's forearms, and the
   legs part is the shins and feet.</p>
   <p><b>Animation:</b> pick one of the game's robo motions (idle, walks and runs, attacks, win poses) or the stored
@@ -143,6 +144,6 @@
   "three/addons/":"./vendor/three/examples/jsm/"
 }}
 </script>
-<script type="module" src="app.js?v=53"></script>
+<script type="module" src="app.js?v=54"></script>
 </body>
 </html>
