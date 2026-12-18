@@ -210,3 +210,11 @@ body.loading .sidebar{opacity:.5;pointer-events:none}
 .rating .bar i.on{background:var(--cta)}
 .rating .num{text-align:right;font-variant-numeric:tabular-nums}
 .rating.fact{grid-template-columns:92px 1fr}
+
+/* checkboxes as rectangular toggles: a track with a block that slides to the right when on */
+.check input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;width:34px;height:16px;margin:0;border:1px solid var(--line);border-radius:2px;background:#1d1d1d;position:relative;cursor:pointer;transition:background .12s,border-color .12s}
+.check input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:13px;height:10px;border-radius:1px;background:var(--hint);transition:left .12s,background .12s}
+.check input[type=checkbox]:checked{background:var(--theme);border-color:#ffffff66}
+.check input[type=checkbox]:checked::after{left:17px;background:#fff}
+.check input[type=checkbox]:focus-visible{outline:2px solid #fff;outline-offset:2px}
+@media (prefers-reduced-motion:reduce){.check input[type=checkbox],.check input[type=checkbox]::after{transition:none}}
