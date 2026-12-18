@@ -93,14 +93,16 @@ const deepCol = { value: 0 };
 const flipCol = { value: 0 };
 const blackTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 blackTex.needsUpdate = true;
-const TINTS = { '': null, red: 0, yellow: 50, green: 120, blue: 220 };
+const TINTS = { '': null, red: 0, yellow: 50, green: 120, blue: 220, orange: 28, purple: 280, cyan: 180 };
 const TINT_GLSL = `
 uniform vec3 uTint;
 uniform float uDeep;
 uniform float uFlip;
+uniform float uDark;
 vec3 crColorize(vec3 c, float alt) {            // c: stored (gamma) colour; alt 1 = the opposite hue
   if (uTint.z < 0.5) return c;
   if (uDeep > 0.5 && alt < 0.5) c *= 0.5;
+  c *= uDark;
   float l = (max(c.r, max(c.g, c.b)) + min(c.r, min(c.g, c.b))) * 0.5;
   float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
   float st = uFlip > 0.5 ? (mx - mn < 0.001 ? 0.0 : min((mx - mn) / (1.0 - abs(mx + mn - 1.0)), 1.0)) : uTint.y;
@@ -329,6 +331,12 @@ function loadShine() {
 const tintData = fetch('data/tint.json').then(r => r.ok ? r.json() : {}).catch(() => ({}));
 const whiteTex = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
 whiteTex.needsUpdate = true;
+// Parts of a set that look alike once tinted are made darker (tint.json: dark)
+const darks = {};
+function darkOf(item) {
+  if (!darks[item.file]) { const u = darks[item.file] = { value: 1 }; tintData.then(d => { if (d[item.file] && d[item.file].dark) u.value = d[item.file].dark; }); }
+  return darks[item.file];
+}
 function makeMaterial(src, item, kind, left) {
   const body = kind === 'robo', part = ['gun', 'bomb', 'pod', 'legs'].includes(kind), tu = part ? tintParts : tint;
   // on a two-colour robo, as in the port: the gun takes the chosen colour, the bomb the opposite, pod and legs none
@@ -351,7 +359,7 @@ function makeMaterial(src, item, kind, left) {
       m.onBeforeCompile = sh => {
         sh.uniforms.uTint = tu;
         sh.uniforms.uFace = mask;
-        sh.uniforms.uTwo = twoCol; sh.uniforms.uDeep = deepCol; sh.uniforms.uFlip = flipCol;
+        sh.uniforms.uTwo = twoCol; sh.uniforms.uDeep = deepCol; sh.uniforms.uDark = darkOf(item); sh.uniforms.uFlip = flipCol;
         sh.fragmentShader = TINT_GLSL + 'uniform float uTwo;\nuniform sampler2D uFace;\n' + sh.fragmentShader.replace('#include <map_fragment>',
           `#include <map_fragment>
           {
@@ -360,7 +368,7 @@ function makeMaterial(src, item, kind, left) {
             float mx = max(c0.r, max(c0.g, c0.b)), mn = min(c0.r, min(c0.g, c0.b));
             float sat = mx - mn < 0.001 ? 0.0 : (mx - mn) / (1.0 - abs(mx + mn - 1.0));
             vec4 fm = texture2D(uFace, vMapUv);
-            float k = smoothstep(0.15, 0.35, sat) * smoothstep(0.03, 0.1, (mx + mn) * 0.5) * (1.0 - step(0.5, fm.r))${whole ? ' * (1.0 - uTwo)' : ''};
+            float k = smoothstep(${part ? '0.06, 0.16' : '0.15, 0.35'}, sat) * smoothstep(0.01, 0.04, (mx + mn) * 0.5) * (1.0 - step(0.5, fm.r))${whole ? ' * (1.0 - uTwo)' : ''};
             diffuseColor.rgb = pow(mix(c0, crColorize(c0, ${part ? partAlt : 'step(0.5, fm.g)'}), k), vec3(2.2));
           }`);
       };
@@ -381,7 +389,7 @@ function makeMaterial(src, item, kind, left) {
     sh.uniforms.uTint = tu;
     sh.uniforms.uMode = mode;
     sh.uniforms.uK = kk;
-    sh.uniforms.uTwo = twoCol; sh.uniforms.uDeep = deepCol; sh.uniforms.uFlip = flipCol;
+    sh.uniforms.uTwo = twoCol; sh.uniforms.uDeep = deepCol; sh.uniforms.uDark = darkOf(item); sh.uniforms.uFlip = flipCol;
     sh.fragmentShader = (body || part ? TINT_GLSL : '') + 'uniform float uMode;\nuniform float uK;\nuniform float uTwo;\nuniform vec3 uLight;\nuniform float uShine;\nuniform sampler2D uShineTex;\n' + sh.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
@@ -396,7 +404,7 @@ function makeMaterial(src, item, kind, left) {
         // on a two-colour robo the parts keep their greys, and the pod and legs (one model for both sides) are left alone
         float emx = max(e.r, max(e.g, e.b)), emn = min(e.r, min(e.g, e.b));
         float esat = emx - emn < 0.001 ? 0.0 : (emx - emn) / (1.0 - abs(emx + emn - 1.0));
-        ${body || part ? 'float al = ' + (part ? partAlt : 'step(1.5, uMode)') + '; if (uTint.z > 0.5 && (uMode < 0.5 || uMode > 1.5)' + (part ? ' && !(uTwo > 0.5 && (' + (whole ? 'true' : 'esat < 0.2') + '))' : '') + ') { e = crColorize(e, al); l = e + (1.0 - e) * uK * (uDeep > 0.5 && al < 0.5 ? 0.5 : 1.0); }' : ''}
+        ${body || part ? 'float al = ' + (part ? partAlt : 'step(1.5, uMode)') + '; if (uTint.z > 0.5 && (uMode < 0.5 || uMode > 1.5)' + (part ? ' && !(uTwo > 0.5 && (' + (whole ? 'true' : 'esat < 0.2') + '))' : '') + ') { e = crColorize(e, al); l = e + (1.0 - e) * uK * (uDeep > 0.5 && al < 0.5 ? 0.5 : 1.0) * uDark; }' : ''}
         vec3 g = mix(e, l, h * uShine);
         diffuseColor.rgb = pow(g, vec3(2.2));
       }`);
