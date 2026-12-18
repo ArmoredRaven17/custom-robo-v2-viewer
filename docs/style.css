@@ -218,3 +218,5 @@ body.loading .sidebar{opacity:.5;pointer-events:none}
 .check input[type=checkbox]:checked::after{left:17px;background:#fff}
 .check input[type=checkbox]:focus-visible{outline:2px solid #fff;outline-offset:2px}
 @media (prefers-reduced-motion:reduce){.check input[type=checkbox],.check input[type=checkbox]::after{transition:none}}
+.check.off{opacity:.45;cursor:default}
+.check input[type=checkbox]:disabled{cursor:default}

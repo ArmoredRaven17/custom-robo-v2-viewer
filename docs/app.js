@@ -360,7 +360,7 @@ function makeMaterial(src, item, kind, left) {
             float mx = max(c0.r, max(c0.g, c0.b)), mn = min(c0.r, min(c0.g, c0.b));
             float sat = mx - mn < 0.001 ? 0.0 : (mx - mn) / (1.0 - abs(mx + mn - 1.0));
             vec4 fm = texture2D(uFace, vMapUv);
-            float k = smoothstep(0.15, 0.35, sat) * smoothstep(0.08, 0.2, (mx + mn) * 0.5) * (1.0 - step(0.5, fm.r))${whole ? ' * (1.0 - uTwo)' : ''};
+            float k = smoothstep(0.15, 0.35, sat) * smoothstep(0.03, 0.1, (mx + mn) * 0.5) * (1.0 - step(0.5, fm.r))${whole ? ' * (1.0 - uTwo)' : ''};
             diffuseColor.rgb = pow(mix(c0, crColorize(c0, ${part ? partAlt : 'step(0.5, fm.g)'}), k), vec3(2.2));
           }`);
       };
@@ -1076,6 +1076,7 @@ function wire() {
   $('tintSel').onchange = setTint; $('tintParts').onchange = setTint;
   // "Port features" (View): the port's extras are hidden, and off, unless it is ticked. Remembered between visits.
   const setPort = () => { $('portFeatures').hidden = !$('optPort').checked; setTint();
+    $('tintParts').disabled = !$('optPort').checked; $('tintPartsRow').classList.toggle('off', !$('optPort').checked);      // a port feature: of no use without them
     try { localStorage.setItem('crv2-port', $('optPort').checked ? '1' : '0'); } catch (e) { /* private mode: not remembered */ } };
   try { $('optPort').checked = localStorage.getItem('crv2-port') === '1'; } catch (e) { /* off */ }
   $('optPort').onchange = setPort; setPort();

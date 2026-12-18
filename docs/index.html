@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Custom Robo V2 Viewer</title>
 <link rel="icon" type="image/png" href="data/ui/app_icon.png">
-<link rel="stylesheet" href="style.css?v=23">
+<link rel="stylesheet" href="style.css?v=24">
 </head>
 <body class="booting">
 <div id="app">
@@ -32,7 +32,6 @@
           <label class="slot" title="Automatic: the robo blinks when idle and changes face when hit, defeated or winning, as in the game"><span>Face</span><select id="faceSel"></select></label>
           <div id="portFeatures" hidden>
           <label class="slot" title="Test: the robo body's armour recoloured with one hue, keeping light and dark (colorize). The face keeps its colours."><span>Colour</span><select id="tintSel"><option value="">Original</option><option value="red">Red</option><option value="blue">Blue</option><option value="green">Green</option><option value="yellow">Yellow</option></select></label>
-          <label class="check" title="Also recolour the gun, bomb, pod and legs. Battle Revolution left the parts in their own colours."><input type="checkbox" id="tintParts" checked> Colour parts</label>
           </div>
           <div class="ratings" id="roboRatings"></div>
           <div class="desc" id="roboDesc"></div>
@@ -111,6 +110,7 @@
           <label class="check"><input type="checkbox" id="optGrid" checked> Floor grid</label>
           <label class="check"><input type="checkbox" id="optWire"> Wireframe</label>
           <label class="check" title="Show the extras the Switch and PC port adds to the game, which the N64 original does not have: robo colours"><input type="checkbox" id="optPort"> Port features</label>
+          <label class="check" id="tintPartsRow" title="With Port features on: also recolour the gun, bomb, pod and legs. Battle Revolution left the parts in their own colours."><input type="checkbox" id="tintParts" checked> Colour parts</label>
           <div class="row"><button id="recenterBtn" class="btn tiny" title="Centre the camera on the robo, keeping the angle">Recenter</button><button id="frontBtn" class="btn tiny">Front</button><button id="sideBtn" class="btn tiny">Side</button>
             <button id="backBtn" class="btn tiny">Back</button></div>
         </div>
@@ -151,6 +151,6 @@
   "three/addons/":"./vendor/three/examples/jsm/"
 }}
 </script>
-<script type="module" src="app.js?v=59"></script>
+<script type="module" src="app.js?v=61"></script>
 </body>
 </html>
