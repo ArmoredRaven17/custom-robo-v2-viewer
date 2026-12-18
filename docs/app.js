@@ -340,7 +340,7 @@ function darkOf(item) {
 function makeMaterial(src, item, kind, left) {
   const body = kind === 'robo', part = ['gun', 'bomb', 'pod', 'legs'].includes(kind), tu = part ? tintParts : tint;
   // on a two-colour robo, as in the port: the gun takes the chosen colour, the bomb the opposite, pod and legs none
-  const partAlt = kind === 'bomb' || kind === 'pod' ? 'uTwo' : '0.0', whole = false;      // on a two-colour robo: gun and legs the first colour, bomb and pod the second
+  const partAlt = left ? 'uTwo' : '0.0', whole = false;      // on a two-colour robo the left side (the bomb, and the left copy of the pod and of the legs) takes the second colour
   const ex = src.userData || {};
   if (!ex.env) {
     const m = new THREE.MeshLambertMaterial({ map: loadTex(item.tex[0]), alphaTest: 0.5 });
