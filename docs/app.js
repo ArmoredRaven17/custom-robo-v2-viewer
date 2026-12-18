@@ -101,13 +101,13 @@ uniform float uFlip;
 uniform float uDark;
 vec3 crColorize(vec3 c, float alt) {            // c: stored (gamma) colour; alt 1 = the opposite hue
   if (uTint.z < 0.5) return c;
-  if (uDeep > 0.5 && alt < 0.5) c *= 0.5;
+  if (uDeep > 2.5 ? false : uDeep > 1.5 ? alt > 0.5 : (uDeep > 0.5 && alt < 0.5)) c *= 0.5;      // uDeep 1: Bayonet's Blue; 2: its Orange, the same changed over; 3: its Purple, its Green changed over
   c *= uDark;
   float l = (max(c.r, max(c.g, c.b)) + min(c.r, min(c.g, c.b))) * 0.5;
   float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
   float st = uFlip > 0.5 ? (mx - mn < 0.001 ? 0.0 : min((mx - mn) / (1.0 - abs(mx + mn - 1.0)), 1.0)) : uTint.y;
   float q = l < 0.5 ? l * (1.0 + st) : l + st - l * st, p = 2.0 * l - q;
-  float hue = uFlip > 0.5 ? (alt < 0.5 ? 34.0 : 206.0) / 360.0 : uTint.x + 0.5 * alt;
+  float hue = uFlip > 0.5 ? (alt < 0.5 ? 34.0 : 206.0) / 360.0 : uDeep > 2.5 ? (alt < 0.5 ? 300.0 : 120.0) / 360.0 : uDeep > 1.5 ? (alt < 0.5 ? 40.0 : 220.0) / 360.0 : uTint.x + 0.5 * alt;
   vec3 t = fract(vec3(hue + 1.0 / 3.0, hue, hue - 1.0 / 3.0) + 2.0);
   vec3 o;
   for (int i = 0; i < 3; i++) {
@@ -340,7 +340,7 @@ function darkOf(item) {
 function makeMaterial(src, item, kind, left) {
   const body = kind === 'robo', part = ['gun', 'bomb', 'pod', 'legs'].includes(kind), tu = part ? tintParts : tint;
   // on a two-colour robo, as in the port: the gun takes the chosen colour, the bomb the opposite, pod and legs none
-  const partAlt = kind === 'bomb' ? 'uTwo' : '0.0', whole = kind === 'pod' || kind === 'legs';
+  const partAlt = kind === 'bomb' || kind === 'pod' ? 'uTwo' : '0.0', whole = false;      // on a two-colour robo: gun and legs the first colour, bomb and pod the second
   const ex = src.userData || {};
   if (!ex.env) {
     const m = new THREE.MeshLambertMaterial({ map: loadTex(item.tex[0]), alphaTest: 0.5 });
@@ -404,7 +404,7 @@ function makeMaterial(src, item, kind, left) {
         // on a two-colour robo the parts keep their greys, and the pod and legs (one model for both sides) are left alone
         float emx = max(e.r, max(e.g, e.b)), emn = min(e.r, min(e.g, e.b));
         float esat = emx - emn < 0.001 ? 0.0 : (emx - emn) / (1.0 - abs(emx + emn - 1.0));
-        ${body || part ? 'float al = ' + (part ? partAlt : 'step(1.5, uMode)') + '; if (uTint.z > 0.5 && (uMode < 0.5 || uMode > 1.5)' + (part ? ' && !(uTwo > 0.5 && (' + (whole ? 'true' : 'esat < 0.2') + '))' : '') + ') { e = crColorize(e, al); l = e + (1.0 - e) * uK * (uDeep > 0.5 && al < 0.5 ? 0.5 : 1.0) * uDark; }' : ''}
+        ${body || part ? 'float al = ' + (part ? partAlt : 'step(1.5, uMode)') + '; if (uTint.z > 0.5 && (uMode < 0.5 || uMode > 1.5)' + (part ? ' && !(uTwo > 0.5 && (' + (whole ? 'true' : 'esat < 0.2') + '))' : '') + ') { e = crColorize(e, al); l = e + (1.0 - e) * uK * ((uDeep > 2.5 ? false : uDeep > 1.5 ? al > 0.5 : (uDeep > 0.5 && al < 0.5)) ? 0.5 : 1.0) * uDark; }' : ''}
         vec3 g = mix(e, l, h * uShine);
         diffuseColor.rgb = pow(g, vec3(2.2));
       }`);
@@ -939,7 +939,7 @@ function fillMotions() {
 const shownJp = jp => jp.replace(/^#[ITY]/, '').replace(/#(.)$/, ' $1').replace('〓', 'Ⅱ');
 function syncUi() {
   const cur = index.robo.find(x => x.id === state.robo);
-  tintData.then(d => { twoCol.value = cur && d[cur.file] && d[cur.file].two ? 1 : 0; deepCol.value = twoCol.value && $('optPort').checked && $('tintSel').value === 'blue' ? 1 : 0; flipCol.value = twoCol.value && $('optPort').checked && $('tintSel').value === 'yellow' ? 1 : 0; });
+  tintData.then(d => { twoCol.value = cur && d[cur.file] && d[cur.file].two ? 1 : 0; deepCol.value = twoCol.value && $('optPort').checked ? ({ blue: 1, orange: 2, purple: 3 }[$('tintSel').value] || 0) : 0; flipCol.value = twoCol.value && $('optPort').checked && $('tintSel').value === 'yellow' ? 1 : 0; });
   $('sel-type').value = cur ? cur.type : 0;
   $('sel-robo').innerHTML = index.robo.filter(x => !cur || x.type === cur.type)
     .map(x => `<option value="${x.id}">${x.name}</option>`).join('');
@@ -1080,7 +1080,7 @@ function wire() {
   $('faceSel').onchange = e => { setFace(+e.target.value); writeHash(); };
   const setTint = () => { const h = $('optPort').checked ? TINTS[$('tintSel').value] : null; tint.value.set(h == null ? 0 : h / 360, 0.7, h == null ? 0 : 1);      // 0.7: the port's strength
     tintParts.value.copy(tint.value); if (!$('tintParts').checked) tintParts.value.z = 0;
-    deepCol.value = twoCol.value && h === TINTS.blue ? 1 : 0; flipCol.value = twoCol.value && h === TINTS.yellow ? 1 : 0; };
+    deepCol.value = twoCol.value ? (h === TINTS.blue ? 1 : h === TINTS.orange ? 2 : h === TINTS.purple ? 3 : 0) : 0; flipCol.value = twoCol.value && h === TINTS.yellow ? 1 : 0; };
   $('tintSel').onchange = setTint; $('tintParts').onchange = setTint;
   // "Port features" (View): the port's extras are hidden, and off, unless it is ticked. Remembered between visits.
   const setPort = () => { $('portFeatures').hidden = !$('optPort').checked; setTint();
