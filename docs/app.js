@@ -911,13 +911,17 @@ function setLoading(on) {
  *  clip moves on by speed / leg length x 0.035 seconds (x 0.18 once that passes 0.1, which is also where walk
  *  turns into run), with speed = stick x the Run speed number x 0.1 and leg length from the body type's bone
  *  scales. Run is shown at full stick; walk at a third of the stick, capped where the game would switch to run. */
+let motionKey = null;      // the action picked in the motion list (its key in index.actions), when the motion was picked there
 const RUN_KEYS = ['run', 'aim_run', 'aim_run_back', 'alert_run', 'alert_run_back'];
 const WALK_KEYS = ['walk', 'aim_walk', 'aim_walk_back'];
 const WALK_STICK = 1 / 3;
 function gait() {
   const r = index.robo.find(x => x.id === state.robo);
   if (!r || !r.stats || !r.motions) return null;
-  const is = keys => keys.some(k => r.motions[k] === state.motion);
+  // by the action picked in the list when it is known: one clip can serve several actions (Jameson has a single
+  // clip for all of them, forward and backward alike)
+  const picked = motionKey && r.motions[motionKey] === state.motion ? motionKey : null;
+  const is = keys => picked ? keys.includes(picked) : keys.some(k => r.motions[k] === state.motion);
   const run = is(RUN_KEYS);
   if (!run && !is(WALK_KEYS)) return null;
   const row = r.stats.scaled.find(x => x[0] === 'Run speed');
@@ -928,12 +932,13 @@ function gait() {
   const walkTop = 0.1 * legLength / 0.035;                     // the fastest speed that still walks
   const speed = run ? top : Math.min(top * WALK_STICK, walkTop);
   const step = speed / legLength * 0.035;                      // seconds of clip per game frame
-  const back = ['aim_walk_back', 'aim_run_back', 'alert_run_back'].some(k => r.motions[k] === state.motion);
+  const back = is(['aim_walk_back', 'aim_run_back', 'alert_run_back']);
   return { speed: back ? -speed : speed, rate: (run ? Math.max(step, 0.1) * 0.18 : step) * fps() };
 }
 const motionRate = () => { const g = gait(); return g ? g.rate : 1; };
 /** World units a frame the robo covers along its facing in the picked motion (0 unless it is a walk or a run). */
 const groundSpeed = () => { const g = gait(); return g ? g.speed : 0; };
+window.crGait = () => gait();      // test aid: the speed and clip rate of the picked motion
 
 // ---- actions: jump, air move, fire, bomb, pod (battle.js) ----------------------------------------------
 let actionPose = null;
@@ -1093,8 +1098,8 @@ const label = p => p.name + (p.tags.includes('illegal') ? ' ' + ILLEGAL_MARK : '
 function fillSelects() {
   // the game's robo types (Shining Fighter, Metal Grappler, ...) in the body-type table's order; the robo list
   // under it holds the robos of the chosen type (syncUi)
-  $('sel-type').innerHTML = index.types.map((t, i) => (index.robo.some(r => r.type === i) ?
-    `<option value="${i}" title="${t.type_jp}">${t.type}</option>` : '')).join('');
+  $('sel-type').innerHTML = index.types.map((t, i) => (i < 12 && index.robo.some(r => r.type === i) ?
+    `<option value="${i}" title="${t.type_jp}">${t.type}</option>` : '')).join('') + `<option value="${OTHERS}" title="その他">Others</option>`;
   for (const s of SLOTS) {
     $('sel-' + s).innerHTML = '<option value="-1">None</option>' +
       index[s].filter(shown).map(p => `<option value="${p.id}"${p.tags.includes('illegal') ? ` title="${ILLEGAL_TIP}"` : ''}>${label(p)}</option>`).join('');
@@ -1110,7 +1115,7 @@ function fillMotions() {
   for (const g of r ? groups : []) {
     html += `<optgroup label="${g}">` + index.actions.filter(a => a.group === g && byId.has(r.motions[a.key])).map(a => {      // a robo may lack a motion (Kaiser Head)
       const m = byId.get(r.motions[a.key]);
-      return `<option value="${m.id}" title="${m.name}: ${m.jp}">${a.name.replace(/ \(.*\)$/, '')}</option>`;
+      return `<option value="${m.id}" data-key="${a.key}" title="${m.name}: ${m.jp}">${a.name.replace(/ \(.*\)$/, '')}</option>`;
     }).join('') + '</optgroup>';
   }
   const mine = new Set(r ? Object.values(r.motions) : []);
@@ -1124,12 +1129,17 @@ function fillMotions() {
 
 /** A ROM name for display: without its #I / #Y mark, the type letter spaced, and the geta mark (which the game's
  *  font draws as the roman numeral in "Ray II") as that numeral. */
+// The game's robo list ends with a page called "Others" for the robos that have a type to themselves (Chick Robo,
+// Bayonet, Majel, Ray II Dark, in that order). Jameson, which the game does not offer, is put there too.
+const OTHERS = 99, OTHERS_ORDER = ['Chick Robo', 'Bayonet', 'Majel', 'Ray II Dark', 'Jameson'];
+const pageOf = r => r.type >= 12 ? OTHERS : r.type;
 const shownJp = jp => jp.replace(/^#[ITY]/, '').replace(/#(.)$/, ' $1').replace('〓', 'Ⅱ');
 function syncUi() {
   const cur = index.robo.find(x => x.id === state.robo);
   tintData.then(d => { twoCol.value = cur && d[cur.file] && d[cur.file].two ? 1 : 0; if (window.crSetTint) window.crSetTint(); });
-  $('sel-type').value = cur ? cur.type : 0;
-  $('sel-robo').innerHTML = index.robo.filter(x => !cur || x.type === cur.type)
+  $('sel-type').value = cur ? pageOf(cur) : 0;
+  $('sel-robo').innerHTML = index.robo.filter(x => !cur || pageOf(x) === pageOf(cur))
+    .sort((a, b) => pageOf(a) === OTHERS ? OTHERS_ORDER.indexOf(a.name) - OTHERS_ORDER.indexOf(b.name) : 0)
     .map(x => `<option value="${x.id}">${x.name}</option>`).join('');
   $('sel-robo').value = state.robo;
   for (const s of SLOTS) $('sel-' + s).value = state[s];
@@ -1159,7 +1169,8 @@ function syncUi() {
     $('jp-' + k).textContent = p ? shownJp(p.jp) : 'なし';
   }
   fillMotions();
-  $('sel-motion').value = state.motion;
+  { const sm = $('sel-motion'), o = [...sm.options].find(x => x.dataset.key === motionKey && +x.value === state.motion);
+    if (o) o.selected = true; else { sm.value = state.motion; motionKey = (sm.selectedOptions[0] && sm.selectedOptions[0].dataset.key) || null; } }
   const mi = index.motions.find(x => x.id === state.motion);
   $('motionFrame').max = Math.max(motionFrames(), 1);
   $('motionFrame').disabled = $('motionPlay').disabled = motionFrames() === 0;
@@ -1200,6 +1211,9 @@ function clean(next) {
 /** Apply a whole loadout, or the keys given; only the model files that changed are swapped. */
 async function apply(next, { reframe = false } = {}) {
   const want = clean(next);
+  // Jameson is several times the size of any other robo: the camera is set again on the way to it and away from it
+  { const giant = id => { const r = index.robo.find(x => x.id === id); return !!r && r.name === 'Jameson'; };
+    if (want.robo !== state.robo && (giant(want.robo) || giant(state.robo))) reframe = true; }
   if (want.robo !== state.robo && next.motion === undefined) {
     // keep the action across robos: a kid's run becomes the next robo's own run, a win pose its own win pose
     const from = index.robo.find(r => r.id === state.robo), to = index.robo.find(r => r.id === want.robo);
@@ -1263,7 +1277,7 @@ function wire() {
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   }, { passive: false });
   $('sel-robo').onchange = e => apply({ robo: +e.target.value });
-  $('sel-type').onchange = e => apply({ robo: index.robo.find(r => r.type === +e.target.value).id });
+  $('sel-type').onchange = e => apply({ robo: (+e.target.value === OTHERS ? index.robo.find(r => r.name === OTHERS_ORDER[0]) : index.robo.find(r => pageOf(r) === +e.target.value)).id });
   for (const s of SLOTS) $('sel-' + s).onchange = e => apply({ [s]: +e.target.value });
   $('faceSel').onchange = e => { setFace(+e.target.value); writeHash(); };
   // the colour lists: the body's main colour and accent, and one for each part
@@ -1312,7 +1326,7 @@ function wire() {
     try { localStorage.setItem('crv2-port', $('optPort').checked ? '1' : '0'); } catch (e) { /* private mode: not remembered */ } };
   try { $('optPort').checked = localStorage.getItem('crv2-port') === '1'; } catch (e) { /* off */ }
   $('optPort').onchange = setPort; setPort();
-  $('sel-motion').onchange = e => apply({ motion: +e.target.value });
+  $('sel-motion').onchange = e => { motionKey = (e.target.selectedOptions[0] && e.target.selectedOptions[0].dataset.key) || null; apply({ motion: +e.target.value }); };
   $('motionAll').onchange = () => syncUi();
   $('motionPlay').onclick = () => {
     motion.playing = !motion.playing;
