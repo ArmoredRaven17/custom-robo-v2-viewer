@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { BONES, bones, scales } from './pose.js';
-import { Battle } from './battle.js?v=52';
+import { Battle } from './battle.js?v=61';
 
 const SLOTS = ['gun', 'bomb', 'pod', 'legs'];
 const KINDS = ['robo', ...SLOTS];
@@ -337,8 +337,9 @@ function darkOf(item) {
   if (!darks[item.file]) { const u = darks[item.file] = { value: 1 }; tintData.then(d => { if (d[item.file] && d[item.file].dark) u.value = d[item.file].dark; }); }
   return darks[item.file];
 }
-function makeMaterial(src, item, kind, left) {
-  const body = kind === 'robo', part = ['gun', 'bomb', 'pod', 'legs'].includes(kind), tu = part ? tintParts : tint;
+const NO_TINT = { value: new THREE.Vector3(0, 0, 0) };
+function makeMaterial(src, item, kind, left, plain) {
+  const body = kind === 'robo', part = ['gun', 'bomb', 'pod', 'legs'].includes(kind), tu = plain ? NO_TINT : part ? tintParts : tint;      // plain: the target keeps its own colours
   // on a two-colour robo, as in the port: the gun takes the chosen colour, the bomb the opposite, pod and legs none
   const partAlt = left ? 'uTwo' : '0.0', whole = false;      // on a two-colour robo the left side (the bomb, and the left copy of the pod and of the legs) takes the second colour
   const ex = src.userData || {};
@@ -413,13 +414,13 @@ function makeMaterial(src, item, kind, left) {
 }
 
 /** One model file on the robo: the file as stored, plus a mirrored copy of the pieces that exist on both sides. */
-async function build(kind, item) {
+async function build(kind, item, plain) {
   const g = await loadGlb(item.file);
   const mats = new Map();
   const dress = (o, left) => o.traverse(n => {
     if (!n.isMesh) return;
     const key = left ? 'L' + n.material.uuid : n.material;      // the left side's own materials, for two-colour robos
-    if (!mats.has(key)) mats.set(key, makeMaterial(n.material, item, kind, left));
+    if (!mats.has(key)) mats.set(key, makeMaterial(n.material, item, kind, left, plain));
     n.material = mats.get(key);
     n.frustumCulled = false;
   });
@@ -533,14 +534,19 @@ function posed() {
   const act = actionPose && motion.files.get(actionPose.id);     // a jump or a shot poses the robo over the picked motion
   const m = act || motion.data;
   const at = act ? actionPose.f : motion.f;
+  poseSet(equipped, m, at, equipped.robo ? equipped.robo.item.type : 0);
+  if (!m) fit();
+}
+/** The same for any set of built models (the robo's, or the target's). */
+function poseSet(set, m, at, ti) {
   let B = null;
   if (m) {
-    const ti = equipped.robo ? equipped.robo.item.type : 0, t = index.types[ti].raw;
+    const t = index.types[ti].raw;
     if (!motion.scales.has(ti)) motion.scales.set(ti, scales(t));
     const list = bones(m, Math.min(at, m.frames), t, motion.scales.get(ti));
     B = Object.fromEntries(BONES.map((b, i) => [b, list[i]]));
   }
-  for (const [kind, e] of Object.entries(equipped)) {
+  for (const [kind, e] of Object.entries(set)) {
     if (!e) continue;
     e.objects.forEach((o, i) => {
       if (i === 1) o.scale.x = m ? 1 : -1;
@@ -555,7 +561,56 @@ function posed() {
       }
     });
   }
-  if (!m) fit();
+}
+
+// ---- the target: the game's Deku with its own parts, drawn as a wireframe and posed by battle.js ------------
+// (as the Battle Revolution viewer does with Oil Can and the Can parts)
+const targetMat = new THREE.MeshBasicMaterial({ color: 0x19e0d2, wireframe: true, transparent: true, opacity: 0.6,
+  clippingPlanes: [new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)] });      // cut off at the floor while it sinks and rises
+renderer.localClippingEnabled = true;
+const TARGET_MOTIONS = ['idle', 'land', 'hit_front', 'hit_back', 'power_up'];
+const targetRig = new THREE.Group();
+targetRig.userData.jet = true;      // kept out of the camera framing
+targetRig.userData.mat = targetMat;
+let targetSet = null, dekuRobo = null;
+async function loadTarget() {
+  if (!dekuRobo) return;
+  const set = { robo: await build('robo', dekuRobo, true) };
+  for (const k of SLOTS) {
+    const it = index[k].find(p => p.jp.includes('デク'));
+    if (it) set[k] = await build(k, it, true);
+  }
+  if (!dekuRobo.motions) return;
+  for (const key of TARGET_MOTIONS) {
+    const id = dekuRobo.motions[key], item = index.motions.find(x => x.id === id);
+    if (item && !motion.files.has(id)) motion.files.set(id, await fetch(`data/${item.file}?v=${index.build || 0}`).then(r => r.json()));
+  }
+  for (const e of Object.values(set)) for (const o of e.objects) {
+    o.traverse(n => { if (n.userData.point) n.visible = false; if (n.isMesh) { n.material = targetMat; n.frustumCulled = false; } });
+    targetRig.add(o);
+  }
+  targetSet = set;
+  targetPose('idle', 0);
+}
+function targetPose(key, frame) {
+  const m = targetSet && motion.files.get(dekuRobo.motions[key]);
+  if (m) poseSet(targetSet, m, frame, dekuRobo.type);
+}
+// The charge attack's look: every piece of the robo drawn in one see-through red while it lasts, then a red glow that fades.
+const chargeMat = new THREE.MeshLambertMaterial({ color: 0xc81a1a, emissive: 0x5a0808, transparent: true, opacity: 0.6 });
+function glow(k, solid) {
+  if (!solid && !k && !glow.on) return;
+  glow.on = solid || k > 0;
+  const walk = (n, f) => { if (n.userData.jet || n.userData.point) return; f(n); for (const c of n.children) walk(c, f); };
+  for (const e of Object.values(equipped)) {
+    if (!e) continue;
+    for (const o of e.objects) walk(o, n => {
+      if (!n.isMesh) return;
+      if (solid) { if (!n.userData.own) { n.userData.own = n.material; n.material = chargeMat; } }
+      else if (n.userData.own) { n.material = n.userData.own; n.userData.own = null; }
+    });
+    for (const m of e.mats) if (m.emissive) m.emissive.setRGB(0.5 * k, 0.02 * k, 0.02 * k);
+  }
 }
 
 /** Named points (pt_NSHOT, pt_BOOST0, ...): a small marker each, shown by View > Named points. */
@@ -762,7 +817,9 @@ function motionFile(id) {
 }
 motionFile.busy = new Set();
 const battle = new Battle({
-  scene, rig,
+  scene, rig, camera, glow, targetPose,
+  targetBody: () => (dekuRobo && dekuRobo.stats ? dekuRobo.stats.react : null),
+  target: () => (targetSet ? targetRig : null),
   // scene units per world unit: ten model units (the model's own scale comes from its file)
   unit() {
     const e = equipped.robo, v = new THREE.Vector3(1, 1, 1);
@@ -835,7 +892,7 @@ function prepareActions() {
 /** Frame the robo and the target from the side. */
 function targetCam() {
   battle.aim();
-  const a = rig.position.clone(), b = battle.target.position.clone();
+  const a = rig.position.clone(), b = battle.scenePos(battle.targetPos());      // the target's spot, shown or not
   const mid = a.clone().add(b).multiplyScalar(0.5); mid.y = b.y * 1.4;
   const span = a.distanceTo(b) + 250 * battle.u();
   controls.target.copy(mid);
@@ -1123,6 +1180,10 @@ function wire() {
   };
   $('animFrame').oninput = e => { anim.playing = false; $('animPlay').textContent = 'Play'; setFrame(+e.target.value); };
   $('optGrid').onchange = e => { grid.visible = e.target.checked; };
+  try { $('optTarget').checked = localStorage.getItem('crv2-target') !== '0'; } catch (e) { /* on */ }
+  battle.targetOn = $('optTarget').checked;
+  $('optTarget').onchange = e => { battle.setTarget(e.target.checked);
+    try { localStorage.setItem('crv2-target', e.target.checked ? '1' : '0'); } catch (err) { /* private mode: not remembered */ } };
   $('optWire').onchange = e => { view.wire = e.target.checked; applyView(); };
   $('optSpin').onchange = e => { if (!e.target.checked) rig.rotation.y = 0; };
   // actions: the buttons and their keys (Space, F, B, G), as in the Battle Revolution viewer
@@ -1196,6 +1257,7 @@ async function boot() {
     const res = await fetch('data/index.json', { cache: 'no-cache' });
     if (!res.ok) throw new Error('data/index.json: ' + res.status);
     index = await res.json();
+    dekuRobo = index.robo.find(r => r.jp === 'デク') || null;      // the target in the action tests
     index.robo = index.robo.filter(r => r.jp !== 'デク');   // Deku: no description, not a body the game offers; hidden for now
     // the three trial pods (#T: weaker copies of Standard, Speed and Feint under the same names) are hidden too
     index.pod = index.pod.filter(p => !(p.tags || []).includes('trial'));
@@ -1210,6 +1272,8 @@ async function boot() {
   wire();
   for (const k of KINDS) state[k] = undefined;      // nothing is on the rig yet: apply() loads every kind
   await apply(readHash());
+  loadTarget().catch(err => console.error(err));
+  loadFx('bfx', 1);      // the hit burst
   booted = true;
   document.body.classList.remove('booting');
   setLoading(false);

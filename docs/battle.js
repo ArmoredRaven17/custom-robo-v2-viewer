@@ -9,7 +9,18 @@
 // and the podshot GLBs; notes\n64v2.md "What the weapons launch"): the gun's bullet, the bomb's missile, the creature
 // a pod turns into, and the explosion type the record names. Their sizes, the blast's playback speed and the floor offset of a launched
 // pod are worked out from the numbers, not read from the code.
-// Stand-ins, because that part of the game is not decoded: a bullet's trail and hit flash, the target, and one world unit taken as ten model units.
+// Read from the game's code (notes: n64v2.md, "Hits"):
+// - The hit burst (0x801BAE5C / 0x801BB020): the "hit effect" model, played through in 15 ticks at the attacker's spot (a charge)
+//   or the bullet's (a gun), upright and turned along the hit; meshes flagged 2 face the camera. Bombs and pods do not make one.
+// - An effect mesh's colour (0x8004458C): its texture mixed toward tracks 16-18 by track 15, opacity 1 - track 14.
+// - The target's reaction (0x801AD310, states 7, 8 and 10 of the robo update): every hit carries a down value and seven numbers.
+//   The down value adds to a meter that falls 1 a tick; under the robo's limit it staggers, at the limit (or -1, a charge) it
+//   is knocked down for the robo's down ticks, then gets up for 30 ticks ("power up") and cannot be hit for 60 more.
+// - The charge (0x801ABD7C): three phases, each with its ticks, speed and elevation; flag bits 0-2 mean no hit can land on the
+//   robo in that phase (the red look is drawn for those; the look itself and the smoke are copied by eye from the game running).
+// The target is the game's Deku in a wireframe; it stands still and turns to the robo. Viewer's own: once it has got up it sinks
+// into the floor and rises again in front of the robo, as the Battle Revolution viewer's Oil Can does.
+// Stand-ins, because that part of the game is not decoded: a bullet's trail, the smoke puff's picture, and one world unit taken as ten model units.
 import * as THREE from 'three';
 
 const TICK = 1 / 30;
@@ -54,10 +65,19 @@ function effect(fx, blend = false) {
         maps.push(map);
       }
     }
-    const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ map: maps[0] || null, vertexColors: true, transparent: !solid,
-      depthWrite: solid, alphaTest: solid ? 0.5 : 0, side: THREE.DoubleSide, fog: false }));
+    const mat = new THREE.MeshBasicMaterial({ map: maps[0] || null, vertexColors: true, transparent: !solid,
+      depthWrite: solid, alphaTest: solid ? 0.5 : 0, side: THREE.DoubleSide, fog: false });
+    // the game's second combiner cycle: colour = mix(texture x vertex colour, tracks 16-18, track 15)
+    const prim = { value: new THREE.Vector4(0, 0, 0, 0) };
+    mat.onBeforeCompile = sh => {
+      sh.uniforms.prim = prim;
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform vec4 prim;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb = mix(diffuseColor.rgb, prim.rgb, prim.a);');
+    };
+    const mesh = new THREE.Mesh(g, mat);
+    mesh.userData.prim = prim;
     mesh.matrixAutoUpdate = false; mesh.frustumCulled = false;
-    Object.assign(mesh.userData, { tracks: k, maps, scroll, last: m.last, size: [m.w, m.h] });
+    Object.assign(mesh.userData, { tracks: k, maps, scroll, last: m.last, size: [m.w, m.h], flags: m.flags });
     group.add(mesh);
     return mesh;
   });
@@ -86,13 +106,33 @@ function pose(mesh, t) {
   _a.set(v(3), v(4), v(5)); _b.set(v(6), v(7), v(8)); _c.crossVectors(_a, _b);
   mesh.matrix.makeBasis(_c.multiplyScalar(v(0)), _a.multiplyScalar(v(1)), _b.multiplyScalar(v(2)));
   mesh.matrix.setPosition(v(9) * 0.2, v(10) * 0.2, v(11) * 0.2);
-  mesh.material.opacity = 1 - v(14);
+  mesh.material.opacity = Math.min(1, Math.max(0, 1 - v(14)));
+  _col.setRGB(clamp01(v(16)), clamp01(v(17)), clamp01(v(18)), THREE.SRGBColorSpace);
+  u.prim.value.set(_col.r, _col.g, _col.b, clamp01(v(15)));
   if (u.maps && u.maps.length > 1) mesh.material.map = u.maps[THREE.MathUtils.clamp(Math.round(v(19)) - 1, 0, u.maps.length - 1)];
   if (u.scroll && mesh.material.map) mesh.material.map.offset.set(v(12) * 10 / u.size[0], v(13) * 10 / u.size[1]);
 }
 /** Every mesh of an effect at tick n of its own loop. */
 const loop = (e, n) => { for (const m of e.meshes) pose(m, m.userData.last ? n % (m.userData.last + 1) : 0); };
+const _col = new THREE.Color(), clamp01 = x => Math.min(1, Math.max(0, x)), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+const HIT_TICKS = 15;          // the hit burst's life (0x801BAE5C)
 const POD_FLOOR = 60;
+const DRIFT = 300;               // how far staggers may push the target before it returns (viewer's own)
+const RISE = 12, DIP = 110;      // the target's move back to its spot (viewer's own)
+/** A stand-in for the game's smoke puff (its picture was not found): a clump of soft white discs. */
+function puffTexture() {
+  if (puffTexture.map) return puffTexture.map;
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  for (const [x, y, r] of [[32, 34, 20], [22, 28, 13], [42, 27, 14], [26, 42, 12], [41, 41, 13]]) {
+    const d = g.createRadialGradient(x, y, 0, x, y, r);
+    d.addColorStop(0, 'rgba(255,255,255,0.95)'); d.addColorStop(0.6, 'rgba(240,240,240,0.7)'); d.addColorStop(1, 'rgba(225,225,225,0)');
+    g.fillStyle = d; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill();
+  }
+  puffTexture.map = new THREE.CanvasTexture(c);
+  puffTexture.map.colorSpace = THREE.SRGBColorSpace;
+  return puffTexture.map;
+}
 const BLAST_RADIUS = 110;     // the blast models' own radius at their tracks' scale
 const col = c => new THREE.Color().setRGB(c[0] / 255, c[1] / 255, c[2] / 255, THREE.SRGBColorSpace);
 
@@ -112,7 +152,10 @@ export class Battle {
     this.shots = []; this.blasts = []; this.queue = [];
     this.firing = null;
     this.target = null;
+    this.targetOn = true;      // the Practice target switch: off, nothing stands there and attacks go at the empty spot
     this.flash = 0;
+    this.bursts = []; this.puffs = []; this.aura = 0; this.n = 0;
+    this.react = { state: 0, T: 0, T0: 0, y: 0, sink: 0, vel: new THREE.Vector3(), air: false, front: false, meter: 0, immune: 0, hit: null, v: [0, 0, 0, 0, 0, 0, 0], face: new THREE.Vector3(0, 0, -1) };
     this.tpos = new THREE.Vector3(0, TARGET_HEIGHT, TARGET_DISTANCE);
   }
 
@@ -125,17 +168,31 @@ export class Battle {
   scenePos(w) { return w.clone().multiplyScalar(this.u()); }
   roboPos() { return this.pos.clone(); }
   targetPos() { return this.tpos.clone(); }
-  /** The target stands where it was put; a shot from somewhere it no longer suits (behind it, too near, too far)
-   *  puts it back the usual distance ahead of the robo. */
+  /** Show or hide the practice target. */
+  setTarget(on) { this.targetOn = !!on; if (on) this.aim(); else this.showTarget(); }
+  /** The target stands where it was put; it is only placed (the usual distance ahead of the robo) when it is not out yet. */
   aim() {
-    if (!this.target || !this.target.visible || this.settled) this.retarget();
+    if (!this.target || !this.target.visible || !this.home) this.retarget();
     this.showTarget();
   }
   /** On the floor with nothing in flight. */
   get settled() { return this.state === 'ground' && !this.firing && !this.lock && !this.shots.length && !this.blasts.length && !this.queue.length; }
-  retarget() { this.tpos.set(this.pos.x, TARGET_HEIGHT, this.pos.z + TARGET_DISTANCE); }
+  retarget() { this.tpos.set(this.pos.x, TARGET_HEIGHT, this.pos.z + TARGET_DISTANCE); this.home = this.tpos.clone(); this.react.fell = false; }
 
   showTarget() {
+    if (!this.targetOn) { if (this.target) this.target.visible = false; return; }
+    const model = this.ctx.target ? this.ctx.target() : null;      // the game's Deku, once its files have loaded
+    if (model && this.target !== model) {
+      if (this.target) this.group.remove(this.target);
+      this.target = model; this.dummy = true;
+      this.group.add(model);
+    }
+    if (this.dummy) {
+      this.target.visible = true;
+      this.target.position.copy(this.scenePos(this.targetPos().setY(this.react.y - this.react.sink * DIP)));
+      this.target.rotation.y = Math.atan2(this.react.face.x, this.react.face.z);
+      return;
+    }
     if (!this.target) {
       const g = new THREE.CapsuleGeometry(TARGET_RADIUS, TARGET_HEIGHT * 2 - TARGET_RADIUS * 2 + 20, 4, 12);
       this.target = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x19e0d2, wireframe: true, transparent: true, opacity: 0.55 }));
@@ -152,7 +209,11 @@ export class Battle {
     this.state = 'ground'; this.firing = null; this.lock = null; this.fall = 0; this.queue = [];
     for (const s of this.shots) this.drop(s);
     for (const b of this.blasts) this.clear(b);
-    this.shots = []; this.blasts = [];
+    for (const b of this.bursts) this.clear(b);
+    for (const p of this.puffs) { this.group.remove(p.mesh); p.mesh.material.dispose(); }
+    this.shots = []; this.blasts = []; this.bursts = []; this.puffs = []; this.aura = 0;
+    Object.assign(this.react, { state: 0, T: 0, y: 0, sink: 0, air: false, meter: 0, immune: 0, hit: null }); this.react.vel.set(0, 0, 0); this.shove = null;
+    if (this.ctx.glow) this.ctx.glow(0, false);
     if (this.target) this.target.visible = false;
     this.ctx.pose(null);
     this.ctx.say('');
@@ -181,12 +242,17 @@ export class Battle {
     this.queue = this.queue.filter(x => x.wait > 0);
     this.shots = this.shots.filter(s => this.fly(s));
     this.blasts = this.blasts.filter(b => this.grow(b));
-    // the target keeps its place ahead of the robo: it holds while the robo is in the air, landing or attacking,
-    // and steps back in front once everything has settled
-    if (this.target && this.target.visible && this.settled && this.tpos.z - this.pos.z !== TARGET_DISTANCE) { this.retarget(); this.showTarget(); }
+    // the target stays where it stands, wherever the robo goes, and keeps the little slides of a stagger; only a
+    // knock-down, or staggers that have pushed it DRIFT away from its spot, send it back in front of the robo
+    if (this.target && this.target.visible && this.settled && this.react.state === 0 && !this.react.immune &&
+        this.home && (d => d > DRIFT || (this.react.fell && d > 0.5))(Math.hypot(this.tpos.x - this.home.x, this.tpos.z - this.home.z))) {
+      if (this.dummy) { this.react.state = 'move'; this.react.T = 0; } else { this.retarget(); this.showTarget(); }
+    }
     if (this.shove && this.shove.left-- > 0) { this.tpos.addScaledVector(this.shove.dir, this.shove.step); this.showTarget(); }
+    this.reactTick();
     this.jets();
-    if (this.target && this.flash > 0) { this.flash--; this.target.material.color.set(this.flash ? 0xffffff : 0x19e0d2); }
+    if (this.target && this.flash > 0) { this.flash--; (this.dummy ? this.target.userData.mat : this.target.material).color.set(this.flash ? 0xffffff : 0x19e0d2); }
+    this.effects();
     this.place();
   }
 
@@ -308,42 +374,168 @@ export class Battle {
     const near = Math.max(TARGET_RADIUS + 60, c.windup * c.windup_speed + Math.min(0.6 * run, e > 0.05 ? 30 / Math.tan(e) : run) + 60);
     if (this.tpos.z - this.pos.z > near) { this.tpos.set(this.pos.x, TARGET_HEIGHT, this.pos.z + near); this.showTarget(); }
     this.firing = null;
-    this.state = 'charge'; this.c = c; this.phase = 0; this.T = this.T0 = c.windup; this.stop = 0; this.struckBy = false;
-    this.ctx.say(`${c.name}: power ${c.power[0] === c.power[1] ? c.power[0] : c.power[0] + ' fading to ' + c.power[1]}`);
+    this.state = 'charge'; this.c = c; this.phase = 0; this.T = this.T0 = c.ticks[0]; this.stop = 0; this.struckBy = false;
+    this.ctx.say(`${c.name}: power ${c.power[0]}`);
     return true;
   }
   chargeTick() {
     const c = this.c, done = () => (this.T0 - this.T) / Math.max(1, this.T0);
     const to = this.targetPos().sub(this.pos).setY(0), ahead = to.clone().normalize();
-    if (this.phase === 0) {
-      this.ctx.pose('attack', 20 * done());
-      this.vel.copy(ahead).multiplyScalar(c.windup_speed);
-      if (c.windup_rise) this.vel.y = c.windup_rise;      // V2: the wind-up's upward speed (field found by comparison with the first game)
-      if (this.T <= 0) { this.phase = 1; this.T = this.T0 = c.frames; } else this.T--;
-    } else if (this.phase === 1) {
-      this.T--;
-      if (this.T <= 0) { this.phase = 2; this.T = this.T0 = this.struckBy ? this.rest : c.recover[1]; return; }
-      this.ctx.pose('attack', 20 + 20 * done());
-      this.boost = 2;
-      if (this.stop > 0) { this.stop--; this.vel.set(0, 0, 0); }
-      else this.vel.set(ahead.x, Math.tan(THREE.MathUtils.degToRad(c.elevation)), ahead.z).normalize().multiplyScalar(c.speed);
-      const t = this.targetPos();
-      if (!this.struckBy && Math.hypot(t.x - this.pos.x, t.y - (this.pos.y + 50), t.z - this.pos.z) < TARGET_RADIUS + 50) {
-        const f = this.T / this.T0;
-        this.struckBy = true; this.stop = 3; this.flash = 6;
-        this.shove = { left: 8, step: (this.T * c.speed * Math.cos(THREE.MathUtils.degToRad(c.elevation)) + 60) / 8, dir: ahead.clone() };   // stand-in for the knock-down: the target is driven clear of the rest of the rush
-        this.rest = Math.trunc(c.recover[1] + (c.recover[0] - c.recover[1]) * f);
-        this.ctx.say(`Hit: attack ${Math.trunc(c.power[1] + (c.power[0] - c.power[1]) * f)}, knocks down`);
-      }
-    } else {
-      this.ctx.pose('attack', 40 + 20 * done());
-      this.vel.copy(ahead).multiplyScalar(c.recover_speed).setY(-c.fall);
-      if (this.T <= 0) {
-        this.vel.set(0, 0, 0);
-        if (this.pos.y > 0) { this.state = 'air'; this.t = 20; this.H = 0; this.count = this.count || 0; this.extra = this.extra || 0; }
-        else { this.state = 'ground'; this.ctx.pose(null); }
-      } else this.T--;
+    // 0x801ABD7C: the pose runs 20 frames a phase; the speed is the phase's, along the facing at the phase's elevation
+    this.ctx.pose('attack', 20 * this.phase + 20 * done());
+    if (this.phase === 1) this.boost = 2;
+    if (this.stop > 0) { this.stop--; this.vel.set(0, 0, 0); }
+    else {
+      const e = THREE.MathUtils.degToRad(c.angles[this.phase]), v = c.speeds[this.phase];
+      this.vel.set(ahead.x * Math.cos(e) * v, Math.sin(e) * v, ahead.z * Math.cos(e) * v);
     }
+    const t = this.targetPos();
+    // only the attack phase hits, once, and not at all with flag bit 3; the target is put 30 units ahead of the robo
+    if (this.targetOn && this.phase === 1 && !(c.flags & 8) && !this.struckBy && !this.react.immune && this.react.state !== 10 &&
+        Math.hypot(t.x - this.pos.x, t.y - (this.pos.y + 50), t.z - this.pos.z) < TARGET_RADIUS + 50) {
+      this.struckBy = true; this.stop = 3; this.flash = 6;
+      this.burstAt(this.pos, ahead);
+      if (this.dummy) {
+        this.tpos.copy(this.pos).addScaledVector(ahead, 30).setY(TARGET_HEIGHT); this.react.y = this.pos.y;
+        this.hurt({ down: -1, v: [0, 0, 0, 0, c.launch[0], c.launch[1], 100], dir: ahead });
+      }
+      this.ctx.say(`Hit: attack ${c.power[0]}, knocks down`);
+    }
+    if (--this.T <= 0) {
+      if (this.phase < 2) { this.phase++; this.T = this.T0 = c.ticks[this.phase]; return; }
+      this.vel.set(0, 0, 0);
+      if (this.pos.y > 0) { this.state = 'air'; this.t = 20; this.H = 0; this.count = this.count || 0; this.extra = this.extra || 0; }
+      else { this.state = 'ground'; this.ctx.pose(null); }
+    }
+  }
+
+  // ---- the target's reaction (0x801AD310 and states 7, 8, 10 of the robo update) -------------------------------
+  /** A hit on the target: { down, v: the seven numbers, dir: the push }. It is taken on the target's next tick. */
+  hurt(h) { if (this.dummy) this.react.hit = h; }
+  reactTick() {
+    const r = this.react, pose = this.ctx.targetPose, B = this.ctx.targetBody && this.ctx.targetBody();
+    if (!this.dummy || !pose || !B || !this.target.visible) return;
+    const side = () => (r.front ? 'hit_front' : 'hit_back');
+    if (r.state === 'move') {                                 // viewer's own: down into the floor, across, and up again
+      r.T++;
+      r.sink = r.T <= RISE ? r.T / RISE : Math.max(0, 2 - r.T / RISE);
+      if (r.T === RISE) this.retarget();
+      if (r.T >= 2 * RISE) { r.sink = 0; r.state = 0; }
+      pose('idle', this.n % 60);
+      r.hit = null;
+      this.showTarget();
+      return;
+    }
+    // the state's own tick
+    if (r.state === 7) {                                      // stagger
+      if (--r.T <= 0) r.state = 0;
+      else {
+        if (r.air) pose(side(), 0); else pose('land', r.T0 > 0 ? 18.9 * (r.T0 - r.T) / r.T0 : 0);
+        r.vel.y -= 0.006 * r.v[3];
+      }
+    } else if (r.state === 8) {                               // knocked down: flight, fall, lying and standing up
+      if (--r.T <= 0) { r.state = 10; r.T = r.T0 = 30; r.vel.set(0, 0, 0); r.immune = 60; }
+      else {
+        if (r.air) { pose(side(), 0); r.T0 = r.T; }
+        else { const t = r.T0 - r.T; pose(side(), t < 30 ? t : r.T < 30 ? 60 - r.T : 29); }
+        r.vel.y -= 0.006 * r.v[6];
+      }
+    } else if (r.state === 10) {                              // getting up
+      if (--r.T > 0) pose('power_up', 20 * (r.T0 - r.T) / r.T0); else r.state = 0;
+      r.immune = 60;
+    }
+    if (r.state === 0) { pose('idle', this.n % 60); r.face = this.pos.clone().sub(this.tpos).setY(0).normalize(); }
+    if (r.meter > 0) r.meter--;
+    if (r.immune > 0) r.immune--;
+    // a hit
+    const h = r.hit; r.hit = null;
+    if (h && !r.immune) {
+      const d = h.dir.clone().setY(0);
+      if (d.lengthSq() < 1e-8) d.set(0, 0, 1);
+      d.normalize();
+      r.v = h.v;
+      const launch = (speed, elev) => {
+        const e = THREE.MathUtils.degToRad(elev), k = speed * B.push / 1000;
+        r.vel.set(d.x * Math.cos(e) * k, Math.sin(e) * k, d.z * Math.cos(e) * k);
+        r.air = true;
+      };
+      let down = r.state === 8;
+      if (!down) {
+        if (h.down >= 0) { r.meter += h.down; if (r.meter >= B.endure) down = true; } else down = true;
+        if (!down) { r.state = 7; r.T = r.T0 = Math.trunc(h.v[2] * B.stagger / 100); launch(h.v[0], h.v[1]); }
+        else { r.state = 8; r.T = r.T0 = B.down; r.fell = true; }
+      }
+      if (down) {                                             // (a hit on a downed robo launches it again; its time runs on)
+        r.front = r.face.dot(d) < 0;                          // facing the push: it falls on its back, still facing the attacker
+        r.face = r.front ? d.clone().negate() : d.clone();
+        launch(h.v[4], h.v[5]);
+        r.meter = 0;
+      }
+    }
+    // movement (0x801A99AC, 0x801A9CDC on a flat floor): in the air it just moves; on the floor it slides, losing a fifth
+    // of its speed a tick, and stops under 2 units a tick
+    if (r.air) {
+      this.tpos.x += r.vel.x; this.tpos.z += r.vel.z; r.y += r.vel.y;
+      if (r.y <= 0 && r.vel.y <= 0) { r.y = 0; r.vel.y = 0; r.air = false; }
+    } else {
+      r.vel.y = 0;
+      if (Math.hypot(r.vel.x, r.vel.z) > 2) r.vel.multiplyScalar(0.8); else r.vel.set(0, 0, 0);
+      this.tpos.x += r.vel.x; this.tpos.z += r.vel.z;
+    }
+    this.showTarget();
+  }
+
+  // ---- hit burst, charge look ---------------------------------------------------------------------------
+  /** The game's hit effect at a point, upright and turned along the hit. False until its file has loaded. */
+  burstAt(at, dir) {
+    const fx = this.ctx.effect('bfx', 1);
+    if (!fx) return false;
+    const b = this.place3d(fx, 1);
+    b.mesh.position.copy(this.scenePos(at));
+    const d = (dir || UP).clone().normalize();
+    _a.crossVectors(d, UP);
+    if (_a.lengthSq() < 1e-8) _a.set(1, 0, 0);
+    _a.normalize(); _b.crossVectors(_a, UP);
+    b.mesh.quaternion.setFromRotationMatrix(_m.makeBasis(_a, UP, _b));
+    b.T = HIT_TICKS;
+    this.bursts.push(b);
+    return true;
+  }
+  puff() {
+    const mat = new THREE.SpriteMaterial({ map: puffTexture(), transparent: true, depthWrite: false, fog: false });
+    const mesh = new THREE.Sprite(mat);
+    mesh.userData.jet = true;
+    mesh.position.copy(this.scenePos(this.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 16, 22 + Math.random() * 12, 0))));
+    this.group.add(mesh);
+    this.puffs.push({ mesh, f: 0, turn: Math.random() * 6.28 });
+  }
+  effects() {
+    this.n++;
+    const lit = this.state === 'charge' && !!(this.c.flags & (1 << this.phase));
+    this.aura = lit ? 1 : Math.max(0, this.aura - 0.04);
+    if (this.ctx.glow) this.ctx.glow(this.aura, lit);
+    if (lit && this.n % 2 === 0) this.puff();
+    const u = this.u();
+    this.puffs = this.puffs.filter(p => {
+      if (++p.f > 24) { this.group.remove(p.mesh); p.mesh.material.dispose(); return false; }
+      p.mesh.scale.setScalar((26 + 2.4 * p.f) * u);
+      p.mesh.position.y += 0.5 * u;
+      p.mesh.material.rotation = p.turn;
+      p.mesh.material.opacity = 0.9 * (1 - p.f / 24);
+      return true;
+    });
+    this.bursts = this.bursts.filter(b => {
+      if (--b.T <= 0) { this.clear(b); return false; }
+      for (const m of b.fx.meshes) {
+        pose(m, Math.trunc((m.userData.last + 1) * (HIT_TICKS - b.T) / HIT_TICKS));
+        if ((m.userData.flags & 2) && this.ctx.camera) {      // turned to the camera, keeping its size
+          m.matrix.decompose(_a, _q, _s);
+          _q.copy(b.mesh.quaternion).invert().multiply(this.ctx.camera.quaternion);
+          m.matrix.compose(_a, _q, _s);
+        }
+      }
+      return true;
+    });
   }
 
   // ---- jet flames ------------------------------------------------------------------------------------
@@ -476,8 +668,8 @@ export class Battle {
       loop(s.fx, ++s.age);
     } else s.mesh.lookAt(this.scenePos(s.pos.clone().add(s.dir)));
     s.trail.geometry.setFromPoints(s.path.map(p => this.scenePos(p)));
-    const hit = s.pos.distanceTo(this.targetPos()) < st.size + TARGET_RADIUS;
-    if (hit) this.struck(st.attack, s.pos, st.size);
+    const hit = this.targetOn && s.pos.distanceTo(this.targetPos()) < st.size + TARGET_RADIUS;
+    if (hit) this.struck(st.attack, s.pos, st.size, st, s.dir);
     if (hit || s.pos.y < -5) { this.drop(s); return false; }
     return true;
   }
@@ -502,7 +694,7 @@ export class Battle {
   /** The explosion of a bomb or pod: the record's blast model, once or several times `interval` ticks apart along
    *  the way it was heading (Wave 3 or 4, Delay 2). */
   explode(pos, b, heading) {
-    const one = at => this.blast({ pos: at, radius: b.radius, grow: b.grow, hold: b.hold, height: b.height, attack: b.attack, model: b.model });
+    const one = at => this.blast({ pos: at, radius: b.radius, grow: b.grow, hold: b.hold, height: b.height, attack: b.attack, model: b.model, down: b.down, v: b.v });
     one(pos.clone());
     const step = heading ? heading.clone().setY(0) : new THREE.Vector3();
     for (let i = 1; i < (b.blasts || 1); i++) {
@@ -511,9 +703,11 @@ export class Battle {
     }
   }
 
-  struck(attack, at, size) {
+  struck(attack, at, size, st, dir) {
+    if (st && st.v) this.hurt({ down: st.down, v: st.v, dir: dir || this.targetPos().sub(this.pos) });
     this.flash = 4;
     this.ctx.say(`Hit: attack ${attack}`);
+    if (this.burstAt(at, dir || this.targetPos().sub(this.pos))) return;
     this.blast({ pos: at.clone(), radius: [size, size * 1.3], grow: 3, hold: 3, color: 0xffe9a0 });
   }
 
@@ -563,7 +757,7 @@ export class Battle {
         s.dir.copy(s.pos).sub(prev).normalize();
       } else s.pos.addScaledVector(s.dir, s.b.speed);
       const t = this.targetPos();
-      const touch = Math.hypot(s.pos.x - t.x, s.pos.z - t.z) < TARGET_RADIUS + 9 && s.pos.y < TARGET_HEIGHT * 2 + 9;   // stand-in for the game's hit test
+      const touch = this.targetOn && Math.hypot(s.pos.x - t.x, s.pos.z - t.z) < TARGET_RADIUS + 9 && s.pos.y < TARGET_HEIGHT * 2 + 9;   // stand-in for the game's hit test
       if (s.pos.y <= 0) { s.pos.y = 0; s.landed = true; }
       if (touch || s.n > s.total + 90) { s.landed = true; s.fuse = 0; }
     }
@@ -690,8 +884,8 @@ export class Battle {
     }
     if (b.attack && !b.hit) {
       const t = this.targetPos(), flat = Math.hypot(t.x - b.pos.x, t.z - b.pos.z);
-      const reach = b.column ? flat < r + TARGET_RADIUS : b.pos.distanceTo(t) < r + TARGET_RADIUS;
-      if (reach) { b.hit = true; this.flash = 6; this.ctx.say(`Hit: attack ${b.attack}`); }
+      const reach = !this.targetOn ? false : b.column ? flat < r + TARGET_RADIUS : b.pos.distanceTo(t) < r + TARGET_RADIUS;
+      if (reach) { b.hit = true; this.flash = 6; if (b.v) this.hurt({ down: b.down, v: b.v, dir: t.clone().sub(b.pos) }); this.ctx.say(`Hit: attack ${b.attack}`); }
     }
     return true;
   }
