@@ -84,7 +84,12 @@ const shine = { value: 1 };
 // Colour test: "colorize" as in an image editor - every colour of the robo body takes one hue and saturation and keeps
 // its own lightness. x = hue (0-1), y = saturation, z = 1 when on. Used on the robo body's colour slots and on the parts of its picture that are not the face (faceMask).
 const tint = { value: new THREE.Vector3(0, 0, 0) };
-const tintParts = { value: new THREE.Vector3(0, 0, 0) };   // the same for gun, bomb, pod and legs; off when "Colour parts" is unticked
+// Two-tone: the accent colour, for what is not the body's main colour (tint.json: main). z = 0 as the main colour, 1 its own colour, 2 left as the game has it
+const tintB = { value: new THREE.Vector3(0, 0, 0) };
+// Per-part colours: each of gun, bomb, pod and legs has its own pair (the body's, its own colour, or none)
+const mk3 = () => ({ value: new THREE.Vector3(0, 0, 0) });
+const tints = { robo: tint, gun: mk3(), bomb: mk3(), pod: mk3(), legs: mk3() }, tintsB = { robo: tintB, gun: mk3(), bomb: mk3(), pod: mk3(), legs: mk3() };
+const NO_MAIN = { value: -1 }, MAIN_REACH = 40;
 // 1 while the robo is a two-colour one (Bayonet): parts on its left side (mirrored copies, and the bomb) then take the opposite hue
 const twoCol = { value: 0 };
 // 1 while a two-colour robo is shown in Blue: its main colour (and gun) is then a deep blue, as the game's own is a light blue
@@ -93,21 +98,84 @@ const deepCol = { value: 0 };
 const flipCol = { value: 0 };
 const blackTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 blackTex.needsUpdate = true;
-const TINTS = { '': null, red: 0, yellow: 50, green: 120, blue: 220, orange: 28, purple: 280, cyan: 180 };
+const TINTS = { '': null, red: 0, yellow: 50, green: 120, blue: 220, orange: 28, purple: 280, cyan: 180, rose: 330 };      // rose: added in the viewer first; the port does not have it yet
+// Test, after Battle Revolution's own variants (which pair each colour with a second one, differently on each robo): the
+// accent "by robo" is picked for the player from the robo's own design. It lies the same way round the colour wheel from
+// the chosen colour as the robo's own accent does from its main colour (tint.json: main, acc): a neighbour (ACC_NEAR
+// degrees) where the robo's own two colours are less than ACC_SPLIT apart, a contrast (ACC_FAR) where they are further.
+const ACC_NEAR = 35, ACC_FAR = 150, ACC_SPLIT = 110, MONO_SHARE = 0.15;
+let tintInfo = {};
+// The hand-made table, gone through robo by robo (schemes.json, by the robo's English name). The rule above is only the
+// first draft for a robo that has no entry yet. An entry may hold:
+//   "accent": one word for every colour, or { red: ..., blue: ... } per colour ("default" for the rest):
+//             a colour's name, a hue in degrees, "main" (one colour for the whole robo) or "original" (trim left as it is)
+//   "swap":   names of colour slots to move between main and accent, where the automatic split has them wrong
+//   "white":  names of colour slots that turn white whenever a colour is chosen (Ray II's light blue arms and legs)
+//   "match":  on a shifted robo, names of colour slots that take the chosen colour itself (their own shade of it), so
+//             they match the main colour instead of keeping their distance from it (Sol's blue trousers)
+//   "dark":   { cyan: 0.7 }: for that colour, how much darker the body is made (1 = as usual), so it stands apart from
+//             something kept (Stella's teal hair)
+//   "shiftSlots": names of colour slots that are hue-shifted while the rest of the robo is recoloured as usual: their hue
+//             moves by the distance from "shiftFrom" (degrees; the main colour if left out) to the chosen colour, so
+//             they stay as far from it as they were (Tiger Roar's dark orange beside his lighter orange)
+//   "light":  names of colour slots and pictures that take the chosen colour in a lighter, paler shade, so they match
+//             the main colour but still stand apart from it (Bull Horn's and Jane's yellow animal print)
+//   "faceRect": [left, top, right, bottom] (0..1): a patch of the protected face picture that is recoloured after all
+//             (Amy's purple lipstick); "faceHue": [from, to] (degrees) limits it to texels of those hues, so the skin round it stays
+//   "darker": names of colour slots that take the chosen colour in a darker shade (Parrot's orange arms and legs)
+//   "bright": 2 = in every colour the recoloured body is that much brighter (Drake's very dark green armour)
+//   "keep":   names of colour slots left as the game has them in every colour (an Aerial Beauty's hair)
+//   "shift":  true = no recolouring: every hue on the body moves round the wheel by the same amount, far enough to
+//             bring its main colour to the chosen one, so its colours keep their relationship (Sol's green, yellow, blue)
+//             or { green: 230 }: for that colour, the hue (degrees) that is brought to the chosen one instead of the main colour
+let schemes = {};
+const shiftU = { value: new THREE.Vector2(0, 0) }, NO_SHIFT = { value: new THREE.Vector2(0, 0) };
+fetch('schemes.json?b=' + Date.now()).then(r => r.ok ? r.json() : {}).then(d => { schemes = d; if (window.crSetTint) window.crSetTint(); if (window.crSchemes) window.crSchemes(); }).catch(() => {});
+const swapped = [];      // { name, slot, acc uniform, base }: the body's colour slots, to apply "swap" 
 const TINT_GLSL = `
 uniform vec3 uTint;
 uniform float uDeep;
 uniform float uFlip;
 uniform float uDark;
-vec3 crColorize(vec3 c, float alt) {            // c: stored (gamma) colour; alt 1 = the opposite hue
-  if (uTint.z < 0.5) return c;
-  if (uDeep > 2.5 ? false : uDeep > 1.5 ? alt > 0.5 : (uDeep > 0.5 && alt < 0.5)) c *= 0.5;      // uDeep 1: Bayonet's Blue; 2: its Orange, the same changed over; 3: its Purple, its Green changed over
+uniform vec3 uTintB;
+uniform float uMain;
+uniform vec2 uShift;                             // x: turns to move every hue by; y: 1 = this robo is hue-shifted (schemes.json "shift")
+vec3 crRot(vec3 c, float turn) {                 // the same colour with its hue moved round the wheel; lightness and saturation kept
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), d = mx - mn, l = (mx + mn) * 0.5;
+  if (d < 0.001) return c;
+  float st = d / (1.0 - abs(2.0 * l - 1.0));
+  float h = (mx == c.r ? mod((c.g - c.b) / d + 6.0, 6.0) : mx == c.g ? (c.b - c.r) / d + 2.0 : (c.r - c.g) / d + 4.0) / 6.0 + turn;
+  float q = l < 0.5 ? l * (1.0 + st) : l + st - l * st, p = 2.0 * l - q;
+  vec3 t = fract(vec3(h + 1.0 / 3.0, h, h - 1.0 / 3.0) + 2.0), o;
+  for (int i = 0; i < 3; i++) {
+    float k = t[i];
+    o[i] = k < 1.0 / 6.0 ? p + (q - p) * 6.0 * k : k < 0.5 ? q : k < 2.0 / 3.0 ? p + (q - p) * (2.0 / 3.0 - k) * 6.0 : p;
+  }
+  return o;
+}
+float crHue(vec3 c) {                            // a colour's hue, in turns
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), d = mx - mn;
+  if (d < 0.001) return 0.0;
+  return (mx == c.r ? mod((c.g - c.b) / d + 6.0, 6.0) : mx == c.g ? (c.b - c.r) / d + 2.0 : (c.r - c.g) / d + 4.0) / 6.0;
+}
+float crAcc(vec3 c) {                            // 1 when the colour is not the body's main colour (uMain: its hue in degrees)
+  if (uMain < 0.0) return 0.0;
+  float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b)), d = mx - mn;
+  if (d < 0.001 || d / (1.0 - abs(mx + mn - 1.0)) < 0.12) return 0.0;
+  float h = mx == c.r ? mod((c.g - c.b) / d + 6.0, 6.0) : mx == c.g ? (c.b - c.r) / d + 2.0 : (c.r - c.g) / d + 4.0;
+  return step(${MAIN_REACH}.0, abs(mod(h * 60.0 - uMain + 540.0, 360.0) - 180.0));
+}
+vec3 crColorize(vec3 c, float alt, float acc) {  // c: stored (gamma) colour; alt 1 = the opposite hue; acc 1 = an accent colour
+  if (uShift.y > 0.5) return uTint.z < 0.5 ? c : crRot(c, uShift.x);
+  bool b = acc > 0.5 && uTintB.z > 0.5;
+  if (b ? uTintB.z > 1.5 : uTint.z < 0.5) return c;
+  if (b ? false : uDeep > 2.5 ? false : uDeep > 1.5 ? alt > 0.5 : (uDeep > 0.5 && alt < 0.5)) c *= 0.5;      // uDeep 1: Bayonet's Blue; 2: its Orange, the same changed over; 3: its Purple, its Green changed over
   c *= uDark;
   float l = (max(c.r, max(c.g, c.b)) + min(c.r, min(c.g, c.b))) * 0.5;
   float mx = max(c.r, max(c.g, c.b)), mn = min(c.r, min(c.g, c.b));
-  float st = uFlip > 0.5 ? (mx - mn < 0.001 ? 0.0 : min((mx - mn) / (1.0 - abs(mx + mn - 1.0)), 1.0)) : uTint.y;
+  float st = b ? uTintB.y : uFlip > 0.5 ? (mx - mn < 0.001 ? 0.0 : min((mx - mn) / (1.0 - abs(mx + mn - 1.0)), 1.0)) : uTint.y;
   float q = l < 0.5 ? l * (1.0 + st) : l + st - l * st, p = 2.0 * l - q;
-  float hue = uFlip > 0.5 ? (alt < 0.5 ? 34.0 : 206.0) / 360.0 : uDeep > 2.5 ? (alt < 0.5 ? 300.0 : 120.0) / 360.0 : uDeep > 1.5 ? (alt < 0.5 ? 40.0 : 220.0) / 360.0 : uTint.x + 0.5 * alt;
+  float hue = b ? uTintB.x : uFlip > 0.5 ? (alt < 0.5 ? 34.0 : 206.0) / 360.0 : uDeep > 2.5 ? (alt < 0.5 ? 300.0 : 120.0) / 360.0 : uDeep > 1.5 ? (alt < 0.5 ? 40.0 : 220.0) / 360.0 : uTint.x + 0.5 * alt;
   vec3 t = fract(vec3(hue + 1.0 / 3.0, hue, hue - 1.0 / 3.0) + 2.0);
   vec3 o;
   for (int i = 0; i < 3; i++) {
@@ -329,6 +397,7 @@ function loadShine() {
  *  Per model file: a mask for the picture (red = keep as it is, green = use the opposite hue) and a mode per colour
  *  slot (0 tint, 1 keep, 2 opposite hue). */
 const tintData = fetch('data/tint.json').then(r => r.ok ? r.json() : {}).catch(() => ({}));
+tintData.then(d => { tintInfo = d; });
 const whiteTex = new THREE.DataTexture(new Uint8Array([255, 0, 0, 255]), 1, 1);
 whiteTex.needsUpdate = true;
 // Parts of a set that look alike once tinted are made darker (tint.json: dark)
@@ -337,9 +406,54 @@ function darkOf(item) {
   if (!darks[item.file]) { const u = darks[item.file] = { value: 1 }; tintData.then(d => { if (d[item.file] && d[item.file].dark) u.value = d[item.file].dark; }); }
   return darks[item.file];
 }
+/** The mask is worked out from a robo's first face picture, so a spot that is white there (the white of an eye) is left
+ *  open, and its other expressions, which have skin or an eyelid at that spot, were recoloured. An open spot that is
+ *  shut in on all sides by protected picture, and has next to no colour in the first face picture (so closing it
+ *  changes nothing there), is part of the face: close it. Open areas that reach the picture's edge (clothes, armour)
+ *  and shut-in ones that do have colour (a marking meant to change) stay open. */
+function fillMaskHoles(t, face, all) {      // all ("closeFace" in schemes.json): close every shut-in spot, coloured or not (Bit's red eyes)
+  const im = t.image, w = im.width, h = im.height, cv = document.createElement('canvas');
+  cv.width = w; cv.height = h;
+  const cx = cv.getContext('2d'); cx.drawImage(im, 0, 0);
+  const id = cx.getImageData(0, 0, w, h), px = id.data, out = new Uint8Array(w * h), q = [];
+  const open = i => px[i * 4] < 128;
+  for (let x = 0; x < w; x++) q.push(x, (h - 1) * w + x);
+  for (let y = 0; y < h; y++) q.push(y * w, y * w + w - 1);
+  while (q.length) {                    // open areas that reach the edge stay open, unless they are only a speck (a stray
+    const s1 = q.pop();                 // few texels of skin at the edge that a mouth is mapped to: Lux)
+    if (out[s1] || !open(s1)) continue;
+    const comp = [], st = [s1];
+    while (st.length) {
+      const i = st.pop();
+      if (out[i] || !open(i)) continue;
+      out[i] = 1; comp.push(i);
+      const x = i % w, y = (i - x) / w;
+      if (x > 0) st.push(i - 1); if (x < w - 1) st.push(i + 1); if (y > 0) st.push(i - w); if (y < h - 1) st.push(i + w);
+    }
+    if (comp.length < 6) for (const i of comp) px[i * 4] = 255;
+  }
+  const fc = document.createElement('canvas'); fc.width = w; fc.height = h;
+  const fx = fc.getContext('2d'); fx.drawImage(face, 0, 0, w, h);
+  const fp = fx.getImageData(0, 0, w, h).data;
+  const coloured = i => { const r = fp[i * 4] / 255, g = fp[i * 4 + 1] / 255, b = fp[i * 4 + 2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b); return mx - mn > 0.001 && (mx - mn) / (1 - Math.abs(mx + mn - 1)) > 0.25 && (mx + mn) / 2 > 0.04; };
+  for (let s0 = 0; s0 < w * h; s0++) {
+    if (!open(s0) || out[s0]) continue;
+    const hole = [], st = [s0]; let col = 0;
+    while (st.length) {
+      const i = st.pop();
+      if (out[i] || !open(i)) continue;
+      out[i] = 2; hole.push(i); if (coloured(i)) col++;
+      const x = i % w, y = (i - x) / w;
+      if (x > 0) st.push(i - 1); if (x < w - 1) st.push(i + 1); if (y > 0) st.push(i - w); if (y < h - 1) st.push(i + w);
+    }
+    if (all || col <= hole.length * 0.15) for (const i of hole) px[i * 4] = 255;
+  }
+  cx.putImageData(id, 0, 0);
+  t.image = cv; t.needsUpdate = true;
+}
 const NO_TINT = { value: new THREE.Vector3(0, 0, 0) };
-function makeMaterial(src, item, kind, left, plain) {
-  const body = kind === 'robo', part = ['gun', 'bomb', 'pod', 'legs'].includes(kind), tu = plain ? NO_TINT : part ? tintParts : tint;      // plain: the target keeps its own colours
+function makeMaterial(src, item, kind, left, plain, grp) {
+  const body = kind === 'robo', part = ['gun', 'bomb', 'pod', 'legs'].includes(kind), tu = plain ? NO_TINT : tints[kind] || NO_TINT, tb = plain ? NO_TINT : tintsB[kind] || NO_TINT;      // plain: the target keeps its own colours
   // on a two-colour robo, as in the port: the gun takes the chosen colour, the bomb the opposite, pod and legs none
   const partAlt = left ? 'uTwo' : '0.0', whole = false;      // on a two-colour robo the left side (the bomb, and the left copy of the pod and of the legs) takes the second colour
   const ex = src.userData || {};
@@ -347,21 +461,23 @@ function makeMaterial(src, item, kind, left, plain) {
     const m = new THREE.MeshLambertMaterial({ map: loadTex(item.tex[0]), alphaTest: 0.5 });
     m.name = 'tex';
     if (body || part) {
-      const mask = { value: body ? whiteTex : blackTex };
+      const mask = { value: body ? whiteTex : blackTex }, mainHue = { value: -1 }, keepT = { value: 0 }, keepR = { value: new THREE.Vector4(0, 0, 0, 0) }, shiftT = { value: new THREE.Vector2(0, 0) }, noMask = { value: 0 }, faceR = { value: new THREE.Vector4(0, 0, 0, 0) }, faceH = { value: new THREE.Vector2(0, 1) };
+      if (body) { swapped.push({ name: item.name, slot: 'tex', grp, tex: keepT, rect: keepR, file: item.file, shiftT, noMask, faceR, faceH }); if (window.crSchemes) window.crSchemes(); }
       m.customProgramCacheKey = () => 'tint-tex-' + kind + (left ? 'L' : '');     // the shader text differs by these
       if (body) tintData.then(d => {
         const e = d[item.file];
         if (!e) return;
-        const t = texLoader.load('data/' + e.mask + '?b=' + (index.build || 0));
+        mainHue.value = e.two ? -2 : e.main != null ? e.main : -1;
+        const t = texLoader.load('data/' + e.mask + '?b=' + (index.build || 0), tm => { const fi = new Image(); fi.onload = () => fillMaskHoles(tm, fi, !!(schemes[item.name] && schemes[item.name].closeFace)); fi.src = 'data/tex/' + item.tex[0] + '?b=' + (index.build || 0); });
         t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping;
         t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
         mask.value = t;
       });
       m.onBeforeCompile = sh => {
-        sh.uniforms.uTint = tu;
-        sh.uniforms.uFace = mask;
+        sh.uniforms.uTint = tu; sh.uniforms.uTintB = tb; sh.uniforms.uMain = mainHue; sh.uniforms.uShift = part ? NO_SHIFT : shiftU;
+        sh.uniforms.uFace = mask; sh.uniforms.uKeepT = keepT; sh.uniforms.uKeepR = keepR; sh.uniforms.uShiftT = shiftT; sh.uniforms.uNoMask = noMask; sh.uniforms.uFaceR = faceR; sh.uniforms.uFaceH = faceH;
         sh.uniforms.uTwo = twoCol; sh.uniforms.uDeep = deepCol; sh.uniforms.uDark = darkOf(item); sh.uniforms.uFlip = flipCol;
-        sh.fragmentShader = TINT_GLSL + 'uniform float uTwo;\nuniform sampler2D uFace;\n' + sh.fragmentShader.replace('#include <map_fragment>',
+        sh.fragmentShader = TINT_GLSL + 'vec3 crLight(vec3 c) { return mix(vec3(max(c.r, max(c.g, c.b))), c, 0.55); }\nuniform float uTwo;\nuniform float uKeepT;\nuniform vec4 uKeepR;\nuniform vec2 uShiftT;\nuniform float uNoMask;\nuniform vec4 uFaceR;\nuniform vec2 uFaceH;\nuniform sampler2D uFace;\n' + sh.fragmentShader.replace('#include <map_fragment>',
           `#include <map_fragment>
           {
             // only what the mask allows and what already has a colour: greys, whites and near-blacks stay as they are
@@ -369,8 +485,11 @@ function makeMaterial(src, item, kind, left, plain) {
             float mx = max(c0.r, max(c0.g, c0.b)), mn = min(c0.r, min(c0.g, c0.b));
             float sat = mx - mn < 0.001 ? 0.0 : (mx - mn) / (1.0 - abs(mx + mn - 1.0));
             vec4 fm = texture2D(uFace, vMapUv);
-            float k = smoothstep(${part ? '0.06, 0.16' : '0.15, 0.35'}, sat) * smoothstep(0.01, 0.04, (mx + mn) * 0.5) * (1.0 - step(0.5, fm.r))${whole ? ' * (1.0 - uTwo)' : ''};
-            diffuseColor.rgb = pow(mix(c0, crColorize(c0, ${part ? partAlt : 'step(0.5, fm.g)'}), k), vec3(2.2));
+            float inR = step(uFaceR.x, fract(vMapUv.x)) * step(fract(vMapUv.x), uFaceR.z) * step(uFaceR.y, fract(vMapUv.y)) * step(fract(vMapUv.y), uFaceR.w) * (uFaceH.x <= uFaceH.y ? step(uFaceH.x, crHue(c0)) * step(crHue(c0), uFaceH.y) : max(step(uFaceH.x, crHue(c0)), step(crHue(c0), uFaceH.y)));      // inside a "faceRect" patch: recoloured despite the mask, pale blends included
+            float k = mix(smoothstep(${part ? '0.06, 0.16' : '0.15, 0.35'}, sat), smoothstep(0.02, 0.08, sat), inR) * smoothstep(0.01, 0.04, (mx + mn) * 0.5) * (1.0 - step(0.5, fm.r) * (1.0 - max(uNoMask, inR))) * (1.0 - uKeepT) * (1.0 - step(uKeepR.x, fract(vMapUv.x)) * step(fract(vMapUv.x), uKeepR.z) * step(uKeepR.y, fract(vMapUv.y)) * step(fract(vMapUv.y), uKeepR.w))${whole ? ' * (1.0 - uTwo)' : ''};
+            // a face picture that is recoloured: its palest tones are held back, or a pale yellow highlight turns into a white line
+            vec3 c1 = uNoMask > 0.5 && uTint.z > 0.5 ? c0 * min(1.0, 0.55 / max((mx + mn) * 0.5, 0.001)) : c0;
+            diffuseColor.rgb = pow(mix(c0, uShiftT.y > 0.5 ? (uTint.z > 0.5 ? (uShiftT.y > 1.5 ? crLight(crRot(c0, uTint.x - crHue(c0))) : crRot(c0, uTint.x - uShiftT.x)) : c0) : crColorize(c1, ${part ? partAlt : 'step(0.5, fm.g)'}, ${part ? partAlt : '(uMain < -1.5 ? step(0.5, fm.g) : crAcc(c0))'}), k), vec3(2.2));
           }`);
       };
     }
@@ -378,20 +497,29 @@ function makeMaterial(src, item, kind, left, plain) {
   }
   const m = new THREE.MeshLambertMaterial({ color: srgb(ex.env) });
   m.name = src.name;
-  const light = { value: srgb(ex.prim) }, mode = { value: 0 };
+  const light = { value: srgb(ex.prim) }, mode = { value: 0 }, acc = { value: 0 }, from = { value: 0 };
   // k: how far the light tone is pushed towards white (light = colour + (255 - colour) * k)
   const kk = { value: Math.max(0, ...[0, 1, 2].map(i => ex.env[i] < 255 ? (ex.prim[i] - ex.env[i]) / (255 - ex.env[i]) : 0)) };
   m.customProgramCacheKey = () => 'tint-col-' + (body ? 'body' : part ? 'part' : '') + (left ? 'L' : '');   // the shader text differs by these
-  if (body) tintData.then(d => { const e = d[item.file]; if (e && e.slots[src.name] != null) mode.value = e.slots[src.name]; });
+  if (body) tintData.then(d => { const e = d[item.file]; if (!e) return;
+    if (e.slots[src.name] != null) mode.value = e.slots[src.name];
+    // two-tone: is this slot's colour away from the body's main colour?
+    const c = ex.env.map(v => v / 255), mx = Math.max(...c), mn = Math.min(...c), dd = mx - mn;
+    if (e.two) acc.value = mode.value === 2 ? 1 : 0;
+    else if (e.main != null && dd > 0.001 && dd / (1 - Math.abs(mx + mn - 1)) >= 0.12) {
+      const h = 60 * (mx === c[0] ? ((c[1] - c[2]) / dd + 6) % 6 : mx === c[1] ? (c[2] - c[0]) / dd + 2 : (c[0] - c[1]) / dd + 4);
+      acc.value = Math.abs((h - e.main + 540) % 360 - 180) > MAIN_REACH ? 1 : 0;
+    }
+    if (!e.two) { swapped.push({ name: item.name, file: item.file, from, slot: src.name, grp, acc, base: acc.value, mode, mode0: mode.value, env: ex.env.slice(0, 3) }); if (window.crSchemes) window.crSchemes(); } });
   m.onBeforeCompile = sh => {
     sh.uniforms.uLight = light;
     sh.uniforms.uShine = shine;
     sh.uniforms.uShineTex = shineTex;
-    sh.uniforms.uTint = tu;
-    sh.uniforms.uMode = mode;
+    sh.uniforms.uTint = tu; sh.uniforms.uTintB = tb; sh.uniforms.uMain = NO_MAIN; sh.uniforms.uAcc = acc; sh.uniforms.uShift = body ? shiftU : NO_SHIFT;
+    sh.uniforms.uMode = mode; sh.uniforms.uFrom = from;
     sh.uniforms.uK = kk;
     sh.uniforms.uTwo = twoCol; sh.uniforms.uDeep = deepCol; sh.uniforms.uDark = darkOf(item); sh.uniforms.uFlip = flipCol;
-    sh.fragmentShader = (body || part ? TINT_GLSL : '') + 'uniform float uMode;\nuniform float uK;\nuniform float uTwo;\nuniform vec3 uLight;\nuniform float uShine;\nuniform sampler2D uShineTex;\n' + sh.fragmentShader.replace(
+    sh.fragmentShader = (body || part ? TINT_GLSL : '') + 'uniform float uMode;\nuniform float uFrom;\nuniform float uAcc;\nuniform float uK;\nuniform float uTwo;\nuniform vec3 uLight;\nuniform float uShine;\nuniform sampler2D uShineTex;\n' + sh.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
       {
@@ -405,7 +533,8 @@ function makeMaterial(src, item, kind, left, plain) {
         // on a two-colour robo the parts keep their greys, and the pod and legs (one model for both sides) are left alone
         float emx = max(e.r, max(e.g, e.b)), emn = min(e.r, min(e.g, e.b));
         float esat = emx - emn < 0.001 ? 0.0 : (emx - emn) / (1.0 - abs(emx + emn - 1.0));
-        ${body || part ? 'float al = ' + (part ? partAlt : 'step(1.5, uMode)') + '; if (uTint.z > 0.5 && (uMode < 0.5 || uMode > 1.5)' + (part ? ' && !(uTwo > 0.5 && (' + (whole ? 'true' : 'esat < 0.2') + '))' : '') + ') { e = crColorize(e, al); l = e + (1.0 - e) * uK * ((uDeep > 2.5 ? false : uDeep > 1.5 ? al > 0.5 : (uDeep > 0.5 && al < 0.5)) ? 0.5 : 1.0) * uDark; }' : ''}
+        ${body || part ? 'if (uMode > 2.5) { if (uTint.z > 0.5) { if (uMode > 9.5) { e = crRot(e, uTint.x - crHue(e)); e = e / max(max(e.r, max(e.g, e.b)), 0.001) * 0.6; l = e + (1.0 - e) * uK; } else if (uMode > 8.5) { e = crRot(e, uTint.x - crHue(e)); e = mix(vec3(0.9), e / max(max(e.r, max(e.g, e.b)), 0.001) * 0.9, 0.4); l = e + (1.0 - e) * uK; } else if (uMode > 7.5) { e = crRot(e, uTint.x - crHue(e)) * 0.6; l = e + (1.0 - e) * uK; } else if (uMode > 6.5) { e = crRot(e, uTint.x - crHue(e)); e = mix(vec3(max(e.r, max(e.g, e.b))), e, 0.55); l = e + (1.0 - e) * uK; } else if (uMode > 5.5) { e = crRot(e, uTint.x - uFrom); l = e + (1.0 - e) * uK; } else if (uMode > 4.5) { e = crRot(e, uTint.x - crHue(e)); l = e + (1.0 - e) * uK; } else { e = vec3(0.88); l = vec3(1.0); } } } else { ' : ''}
+        ${body || part ? 'float al = ' + (part ? partAlt : 'step(1.5, uMode)') + '; float ac = ' + (part ? partAlt : 'uAcc') + '; if ((uTint.z > 0.5 || (ac > 0.5 && uTintB.z > 0.5 && uTintB.z < 1.5)) && !(ac > 0.5 && uTintB.z > 1.5) && (uMode < 0.5 || uMode > 1.5)' + (part ? ' && !(uTwo > 0.5 && (' + (whole ? 'true' : 'esat < 0.2') + '))' : '') + ') { e = crColorize(e, al, ac); l = e + (1.0 - e) * uK * ((uDeep > 2.5 ? false : uDeep > 1.5 ? al > 0.5 : (uDeep > 0.5 && al < 0.5)) ? 0.5 : 1.0) * uDark; } }' : ''}
         vec3 g = mix(e, l, h * uShine);
         diffuseColor.rgb = pow(g, vec3(2.2));
       }`);
@@ -419,8 +548,10 @@ async function build(kind, item, plain) {
   const mats = new Map();
   const dress = (o, left) => o.traverse(n => {
     if (!n.isMesh) return;
-    const key = left ? 'L' + n.material.uuid : n.material;      // the left side's own materials, for two-colour robos
-    if (!mats.has(key)) mats.set(key, makeMaterial(n.material, item, kind, left, plain));
+    // one material per piece of the model (g0, g1, ...), so the table can tell a colour on the head from the same colour on the body
+    const grp = ((n.name || '').match(/^g\d+/) || (n.parent && n.parent.name || '').match(/^g\d+/) || [''])[0];
+    const key = (left ? 'L' : '') + grp + n.material.uuid;      // the left side's own materials, for two-colour robos
+    if (!mats.has(key)) mats.set(key, makeMaterial(n.material, item, kind, left, plain, grp));
     n.material = mats.get(key);
     n.frustumCulled = false;
   });
@@ -977,7 +1108,7 @@ function fillMotions() {
   let html = '<option value="-1">Rest pose (as stored)</option>';
   const groups = [...new Set(index.actions.map(a => a.group))];
   for (const g of r ? groups : []) {
-    html += `<optgroup label="${g}">` + index.actions.filter(a => a.group === g).map(a => {
+    html += `<optgroup label="${g}">` + index.actions.filter(a => a.group === g && byId.has(r.motions[a.key])).map(a => {      // a robo may lack a motion (Kaiser Head)
       const m = byId.get(r.motions[a.key]);
       return `<option value="${m.id}" title="${m.name}: ${m.jp}">${a.name.replace(/ \(.*\)$/, '')}</option>`;
     }).join('') + '</optgroup>';
@@ -996,7 +1127,7 @@ function fillMotions() {
 const shownJp = jp => jp.replace(/^#[ITY]/, '').replace(/#(.)$/, ' $1').replace('〓', 'Ⅱ');
 function syncUi() {
   const cur = index.robo.find(x => x.id === state.robo);
-  tintData.then(d => { twoCol.value = cur && d[cur.file] && d[cur.file].two ? 1 : 0; deepCol.value = twoCol.value && $('optPort').checked ? ({ blue: 1, orange: 2, purple: 3 }[$('tintSel').value] || 0) : 0; flipCol.value = twoCol.value && $('optPort').checked && $('tintSel').value === 'yellow' ? 1 : 0; });
+  tintData.then(d => { twoCol.value = cur && d[cur.file] && d[cur.file].two ? 1 : 0; if (window.crSetTint) window.crSetTint(); });
   $('sel-type').value = cur ? cur.type : 0;
   $('sel-robo').innerHTML = index.robo.filter(x => !cur || x.type === cur.type)
     .map(x => `<option value="${x.id}">${x.name}</option>`).join('');
@@ -1135,12 +1266,48 @@ function wire() {
   $('sel-type').onchange = e => apply({ robo: index.robo.find(r => r.type === +e.target.value).id });
   for (const s of SLOTS) $('sel-' + s).onchange = e => apply({ [s]: +e.target.value });
   $('faceSel').onchange = e => { setFace(+e.target.value); writeHash(); };
-  const setTint = () => { const h = $('optPort').checked ? TINTS[$('tintSel').value] : null; tint.value.set(h == null ? 0 : h / 360, 0.7, h == null ? 0 : 1);      // 0.7: the port's strength
-    tintParts.value.copy(tint.value); if (!$('tintParts').checked) tintParts.value.z = 0;
-    deepCol.value = twoCol.value ? (h === TINTS.blue ? 1 : h === TINTS.orange ? 2 : h === TINTS.purple ? 3 : 0) : 0; flipCol.value = twoCol.value && h === TINTS.yellow ? 1 : 0; };
-  $('tintSel').onchange = setTint; $('tintParts').onchange = setTint;
+  // the colour lists: the body's main colour and accent, and one for each part
+  const COLS = Object.keys(TINTS).filter(k => k).map(k => `<option value="${k}">${k[0].toUpperCase() + k.slice(1)}</option>`).join('');
+  $('tintSelB').innerHTML = '<option value="">As main</option><option value="robo">By robo</option><option value="orig">Original</option>' + COLS;
+  for (const s of ['gun', 'bomb', 'pod', 'legs']) $('tint-' + s).innerHTML = '<option value="body">As body</option><option value="">Original</option>' + COLS;
+  const setTint = () => {
+    const on = $('optPort').checked, set = (u, name) => { const h = on ? TINTS[name] : null; u.value.set(h == null ? 0 : h / 360, 0.7, h == null ? 0 : 1); return h; };      // 0.7: the port's strength
+    const h = set(tint, $('tintSel').value), b = on ? $('tintSelB').value : '';
+    const cur = index.robo.find(x => x.id === state.robo), e = cur && tintInfo[cur.file];
+    { const sc = cur && schemes[cur.name]; if (cur && darks[cur.file]) darks[cur.file].value = (sc && sc.dark && sc.dark[$('tintSel').value]) ?? (sc && sc.bright) ?? (e && e.dark) ?? 1; const from = sc && sc.shift && typeof sc.shift === 'object' ? (sc.shift[$('tintSel').value] ?? sc.shift.default ?? (e && e.main)) : e && e.main;
+      if (sc && sc.shift && h != null && from != null) shiftU.value.set(((h - from + 720) % 360) / 360, 1); else shiftU.value.set(0, 0); }
+    if (b === 'robo') {
+      const sc = cur && schemes[cur.name], pick = sc && sc.accent != null ? (typeof sc.accent === 'object' ? (sc.accent[$('tintSel').value] ?? sc.accent.default) : sc.accent) : null;
+      if (h == null || !e || e.two) tintB.value.set(0, 0, 0);      // nothing to go by (or Bayonet, which has its own pairs)
+      else if (pick != null) {                                      // the hand-made entry
+        if (pick === 'main') tintB.value.set(0, 0, 0); else if (pick === 'original') tintB.value.set(0, 0, 2);
+        else tintB.value.set((typeof pick === 'number' ? pick : TINTS[pick] ?? h) % 360 / 360, 0.7, 1);
+      }
+      else if (e.acc == null || (e.share ?? 1) < MONO_SHARE) tintB.value.set(0, 0, 0);      // first draft: a robo with little trim is one colour
+      else { const off = (e.acc - e.main + 540) % 360 - 180; tintB.value.set(((h + Math.sign(off) * (Math.abs(off) < ACC_SPLIT ? ACC_NEAR : ACC_FAR) + 360) % 360) / 360, 0.7, 1); }
+    } else if (b === 'orig') tintB.value.set(0, 0, 2); else set(tintB, b);
+    for (const s of ['gun', 'bomb', 'pod', 'legs']) {
+      const v = $('tint-' + s).value;
+      if (!on || !$('tintParts').checked) { tints[s].value.set(0, 0, 0); tintsB[s].value.set(0, 0, 0); }
+      else if (v === 'body') { tints[s].value.copy(tint.value); tintsB[s].value.copy(tintB.value); }
+      else { set(tints[s], v); tintsB[s].value.set(0, 0, 0); }
+    }
+    // a two-colour robo's own pairs (deep Blue, the changed-over ones) only while its second colour is left to follow the first
+    const auto = !b || b === 'robo';
+    deepCol.value = twoCol.value ? (h === TINTS.blue ? 1 : !auto ? 0 : h === TINTS.orange ? 2 : h === TINTS.purple ? 3 : 0) : 0; flipCol.value = twoCol.value && auto && h === TINTS.yellow ? 1 : 0; };
+  window.crSetTint = setTint;
+  // "keepRect": [left, top, right, bottom] (0 to 1): a patch of the robo's picture left alone (Stella's cheek make-up)
+  // "face": ["g2:tex"]: that picture is recoloured even where it is marked as a face (Stinger Head's red crest)
+  // "tex" (or "g2:tex") names the pictured surfaces, which "keep" can leave alone (a face's make-up)
+  // a slot is named "col0" (everywhere on the robo) or "g2:col0" (only on that piece of the model)
+  window.crSchemes = () => { for (const s of swapped) { const sc = schemes[s.name], has = k => sc && sc[k] && (sc[k].includes(s.slot) || sc[k].includes(s.grp + ':' + s.slot)); if (s.tex) { s.tex.value = has('keep') ? 1 : 0; s.noMask.value = has('face') ? 1 : 0; s.rect.value.fromArray(sc && sc.keepRect || [0, 0, 0, 0]); s.faceR.value.fromArray(sc && sc.faceRect || [0, 0, 0, 0]); s.faceH.value.fromArray((sc && sc.faceHue || [0, 360]).map(h => h / 360)); s.shiftT.value.set(((sc && sc.shiftFrom) ?? (tintInfo[s.file] && tintInfo[s.file].main) ?? 0) / 360, has('light') ? 2 : has('shiftSlots') ? 1 : 0); continue; } s.acc.value = has('swap') ? 1 - s.base : s.base; s.mode.value = has('keep') ? 1 : has('white') ? 3 : has('match') ? 5 : has('vivid') ? 10 : has('pale') ? 9 : has('light') ? 7 : has('darker') ? 8 : has('shiftSlots') ? 6 : s.mode0; s.from.value = ((sc && sc.shiftFrom) ?? (tintInfo[s.file] && tintInfo[s.file].main) ?? 0) / 360; } };
+  // test aid: the colour slots of the robos loaded so far (name, slot, its colour, whether it counts as accent or is kept)
+  window.crSlots = () => swapped.filter(s => !s.tex).map(s => `${s.name} | ${s.grp}:${s.slot} | rgb(${s.env.join(',')}) | ${s.mode.value === 10 ? 'vivid' : s.mode.value === 9 ? 'pale' : s.mode.value === 8 ? 'darker' : s.mode.value === 7 ? 'light' : s.mode.value === 6 ? 'shift' : s.mode.value === 5 ? 'match' : s.mode.value === 3 ? 'white' : s.mode.value === 1 ? 'kept' : s.acc.value ? 'accent' : 'main'}`);
+  $('tintSel').onchange = setTint; $('tintSelB').onchange = setTint; $('tintParts').onchange = () => { setTint(); setPort(); };
+  for (const s of ['gun', 'bomb', 'pod', 'legs']) $('tint-' + s).onchange = setTint;
   // "Port features" (View): the port's extras are hidden, and off, unless it is ticked. Remembered between visits.
   const setPort = () => { $('portFeatures').hidden = !$('optPort').checked; setTint();
+    for (const e of document.querySelectorAll('.port-only')) e.hidden = !$('optPort').checked || !$('tintParts').checked;
     $('tintParts').disabled = !$('optPort').checked; $('tintPartsRow').classList.toggle('off', !$('optPort').checked);      // a port feature: of no use without them
     try { localStorage.setItem('crv2-port', $('optPort').checked ? '1' : '0'); } catch (e) { /* private mode: not remembered */ } };
   try { $('optPort').checked = localStorage.getItem('crv2-port') === '1'; } catch (e) { /* off */ }

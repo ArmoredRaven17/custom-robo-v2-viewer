@@ -25,13 +25,14 @@
       <section class="panel" data-open="true">
         <button class="panel-head">Robo <span class="chev">&#9662;</span></button>
         <div class="panel-body">
-          <label class="slot"><span>Body</span><select id="sel-type" title="Robo type (body)"></select></label>
           <div class="jp" id="typeJp"></div>
-          <label class="slot"><span>Robo</span><select id="sel-robo" title="The robos of this type"></select></label>
+          <label class="slot"><span>Body</span><select id="sel-type" title="Robo type (body)"></select></label>
           <div class="jp" id="roboJp"></div>
+          <label class="slot"><span>Robo</span><select id="sel-robo" title="The robos of this type"></select></label>
           <label class="slot" title="Automatic: the robo blinks when idle and changes face when hit, defeated or winning, as in the game"><span>Face</span><select id="faceSel"></select></label>
           <div id="portFeatures" hidden>
-          <label class="slot" title="Test: the robo body's armour recoloured with one hue, keeping light and dark (colorize). The face keeps its colours."><span>Colour</span><select id="tintSel"><option value="">Original</option><option value="red">Red</option><option value="blue">Blue</option><option value="green">Green</option><option value="yellow">Yellow</option><option value="orange">Orange</option><option value="purple">Purple</option><option value="cyan">Cyan</option></select></label>
+          <label class="slot" title="Test: the robo body's armour recoloured with one hue, keeping light and dark (colorize). The face keeps its colours."><span>Colour</span><select id="tintSel"><option value="">Original</option><option value="red">Red</option><option value="blue">Blue</option><option value="green">Green</option><option value="yellow">Yellow</option><option value="orange">Orange</option><option value="purple">Purple</option><option value="cyan">Cyan</option><option value="rose">Rose</option></select></label>
+          <label class="slot" hidden style="display:none" title="Two-tone: the colour for what is not the robo's main colour (its trim and markings). By robo: picked for you from the robo's own design. As main: one colour for all of it."><span>Accent</span><select id="tintSelB"></select></label>
           </div>
           <div class="ratings" id="roboRatings"></div>
           <div class="desc" id="roboDesc"></div>
@@ -41,14 +42,18 @@
       <section class="panel" data-open="false">
         <button class="panel-head">Parts <span class="chev">&#9662;</span></button>
         <div class="panel-body">
-          <label class="slot"><span>Gun</span><select id="sel-gun"></select></label>
           <div class="jp" id="jp-gun"></div>
-          <label class="slot"><span>Bomb</span><select id="sel-bomb"></select></label>
+          <label class="slot"><span>Gun</span><select id="sel-gun"></select></label>
+          <label class="slot port-only" hidden title="This part's own colour. As body: it follows the robo's."><span>Colour</span><select id="tint-gun"></select></label>
           <div class="jp" id="jp-bomb"></div>
-          <label class="slot"><span>Pod</span><select id="sel-pod"></select></label>
+          <label class="slot"><span>Bomb</span><select id="sel-bomb"></select></label>
+          <label class="slot port-only" hidden title="This part's own colour. As body: it follows the robo's."><span>Colour</span><select id="tint-bomb"></select></label>
           <div class="jp" id="jp-pod"></div>
-          <label class="slot"><span>Legs</span><select id="sel-legs"></select></label>
+          <label class="slot"><span>Pod</span><select id="sel-pod"></select></label>
+          <label class="slot port-only" hidden title="This part's own colour. As body: it follows the robo's."><span>Colour</span><select id="tint-pod"></select></label>
           <div class="jp" id="jp-legs"></div>
+          <label class="slot"><span>Legs</span><select id="sel-legs"></select></label>
+          <label class="slot port-only" hidden title="This part's own colour. As body: it follows the robo's."><span>Colour</span><select id="tint-legs"></select></label>
           <div class="row"><button id="randBtn" class="btn tiny" title="Pick a random loadout">Random</button>
             <button id="clearBtn" class="btn tiny" title="Unequip every part">Unequip all</button></div>
           <div class="stat-cycle">
@@ -152,6 +157,6 @@
   "three/addons/":"./vendor/three/examples/jsm/"
 }}
 </script>
-<script type="module" src="app.js?v=77"></script>
+<script type="module" src="app.js?v=113"></script>
 </body>
 </html>
