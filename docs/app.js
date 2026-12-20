@@ -98,7 +98,7 @@ const deepCol = { value: 0 };
 const flipCol = { value: 0 };
 const blackTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 blackTex.needsUpdate = true;
-const TINTS = { '': null, red: 0, yellow: 50, green: 120, blue: 220, orange: 28, purple: 280, cyan: 180, rose: 330 };      // rose: added in the viewer first; the port does not have it yet
+const TINTS = { '': null, red: 0, yellow: 50, green: 120, blue: 220, orange: 28, purple: 280, cyan: 180, rose: 330, lime: 85, teal: 160 };      // lime, teal: added in the viewer first; the port does not have them yet
 // Test, after Battle Revolution's own variants (which pair each colour with a second one, differently on each robo): the
 // accent "by robo" is picked for the player from the robo's own design. It lies the same way round the colour wheel from
 // the chosen colour as the robo's own accent does from its main colour (tint.json: main, acc): a neighbour (ACC_NEAR
@@ -938,6 +938,12 @@ function gait() {
 const motionRate = () => { const g = gait(); return g ? g.rate : 1; };
 /** World units a frame the robo covers along its facing in the picked motion (0 unless it is a walk or a run). */
 const groundSpeed = () => { const g = gait(); return g ? g.speed : 0; };
+window.crCam = (az, el, k = 1) => {      // test aid: the camera at az / el degrees round the point it looks at, k times as far
+  const d = camera.position.distanceTo(controls.target) * k, a = az * Math.PI / 180, e = el * Math.PI / 180;
+  camera.position.set(controls.target.x + d * Math.sin(a) * Math.cos(e), controls.target.y + d * Math.sin(e), controls.target.z + d * Math.cos(a) * Math.cos(e));
+  controls.update();
+};
+window.crBg = hex => scene.background.set(hex);      // test aid: the backdrop colour
 window.crGait = () => gait();      // test aid: the speed and clip rate of the picked motion
 
 // ---- actions: jump, air move, fire, bomb, pod (battle.js) ----------------------------------------------
