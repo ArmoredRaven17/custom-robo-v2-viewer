@@ -1289,7 +1289,7 @@ function wire() {
   // the colour lists: the body's main colour and accent, and one for each part
   const COLS = Object.keys(TINTS).filter(k => k).map(k => `<option value="${k}">${k[0].toUpperCase() + k.slice(1)}</option>`).join('');
   $('tintSelB').innerHTML = '<option value="">As main</option><option value="robo">By robo</option><option value="orig">Original</option>' + COLS;
-  for (const s of ['gun', 'bomb', 'pod', 'legs']) $('tint-' + s).innerHTML = '<option value="body">As body</option><option value="">Original</option>' + COLS;
+  for (const s of ['gun', 'bomb', 'pod', 'legs']) $('tint-' + s).innerHTML = '<option value="body">Match Body</option><option value="">Original</option>' + COLS;
   const setTint = () => {
     const on = $('optPort').checked, set = (u, name) => { const h = on ? TINTS[name] : null; u.value.set(h == null ? 0 : h / 360, 0.7, h == null ? 0 : 1); return h; };      // 0.7: the port's strength
     const h = set(tint, $('tintSel').value), b = on ? $('tintSelB').value : '';
