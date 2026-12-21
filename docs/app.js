@@ -98,7 +98,7 @@ const deepCol = { value: 0 };
 const flipCol = { value: 0 };
 const blackTex = new THREE.DataTexture(new Uint8Array([0, 0, 0, 255]), 1, 1);
 blackTex.needsUpdate = true;
-const TINTS = { '': null, red: 0, yellow: 50, green: 120, blue: 220, orange: 28, purple: 280, cyan: 180, rose: 330, lime: 85, teal: 160 };      // lime, teal: added in the viewer first; the port does not have them yet
+const TINTS = { '': null, red: 0, orange: 28, yellow: 50, lime: 85, green: 120, teal: 160, cyan: 180, blue: 220, purple: 280, rose: 330 };      // in the order of their hues, as in the port
 // Test, after Battle Revolution's own variants (which pair each colour with a second one, differently on each robo): the
 // accent "by robo" is picked for the player from the robo's own design. It lies the same way round the colour wheel from
 // the chosen colour as the robo's own accent does from its main colour (tint.json: main, acc): a neighbour (ACC_NEAR
